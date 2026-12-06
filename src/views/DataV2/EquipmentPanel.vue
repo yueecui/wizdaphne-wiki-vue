@@ -331,7 +331,7 @@ const isMatch = (item: EquipmentListItem) => {
     if (filter.category && item.type !== filter.category) return false;
     if (filter.skill) {
         const names = [...item.skills, ...item.traits].map(refName);
-        if (!names.some((name) => name && name.includes(filter.skill!))) return false;
+        if (!names.some((name) => name === filter.skill)) return false;
     }
     if (filter.soucateFilter === 'show' && item.soucate !== 9) return false;
     if (filter.soucateFilter === 'hide' && item.soucate === 9) return false;

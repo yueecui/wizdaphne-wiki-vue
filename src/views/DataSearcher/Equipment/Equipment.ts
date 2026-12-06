@@ -43,26 +43,8 @@ export class Equipment {
             }
         }
         if (filter.skill) {
-            let found = false;
-            if (this.data.sk) {
-                this.data.sk.forEach((skill) => {
-                    // 名字中包含就可以
-                    if (skill.includes(filter.skill)) {
-                        found = true;
-                    }
-                });
-            }
-            if (this.data.csk) {
-                this.data.csk.forEach((skill) => {
-                    // 名字中包含就可以
-                    if (skill.includes(filter.skill)) {
-                        found = true;
-                    }
-                });
-            }
-            if (!found) {
-                return false;
-            }
+            const skills = [...(this.data.sk ?? []), ...(this.data.csk ?? [])];
+            if (!skills.some((skill) => skill === filter.skill)) return false;
         }
 
         // 特典过滤
