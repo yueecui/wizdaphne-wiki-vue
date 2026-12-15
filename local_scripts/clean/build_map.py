@@ -121,7 +121,7 @@ def floor_doc(row: dict) -> dict:
     }
 
 
-def pool_doc(formation_id: int, group: dict) -> dict:
+def pool_doc(formation_id: int, group: dict, category: str) -> dict:
     """一条 = 一个编队分组；``floors`` 只放能确定关联上的层，不做任何推断。"""
     rows = sorted(group["rows"].values(), key=lambda item: item.get("rowId", 0))
     ranges: list[list[int]] = []
@@ -136,6 +136,7 @@ def pool_doc(formation_id: int, group: dict) -> dict:
     ranges.sort()
     return {
         "id": formation_id,
+        "category": category,
         "row_count": len(rows),
         "lv_ranges": ranges,
         "normal_enemies": sorted(group["normal"].values(), key=lambda item: item["enemy_id"]),
@@ -154,14 +155,19 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
             groups[formation_id] = {"rows": {}, "floors": {}, "normal": {}, "notorious": {}}
         return groups[formation_id]
 
-    def add_row(row: dict, floor: dict | None = None) -> None:
+    def add_floor_ref(group: dict, floor: dict) -> None:
+        group["floors"].setdefault(
+            floor["id"],
+            {"id": floor["id"], "name": floor.get("name", ""), "map_name": floor.get("mapName", "")},
+        )
+
+    def add_row(row: dict, floor: dict | None = None, extra_floors: list[dict] | None = None) -> None:
         group = group_of(row["formationId"])
         group["rows"].setdefault(row["rowId"], row)
         if floor is not None:
-            group["floors"].setdefault(
-                floor["id"],
-                {"id": floor["id"], "name": floor["name"], "map_name": floor["mapName"]},
-            )
+            add_floor_ref(group, floor)
+        for linked in extra_floors or []:
+            add_floor_ref(group, linked)
         # 同一行里同一敌人只算一次，避免站位重复计数
         seen: set[int] = set()
         for item in row.get("members") or []:
@@ -182,12 +188,25 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
     for floor in floors_src["floors"]:
         for row in floor.get("formations") or []:
             add_row(row, floor)
-    # 挂不到层的编队池：没有可确定关联的层，清单里 floors 为空
+    # 挂不到层的编队池：prefab 布怪带上明确的关联层，其余没有可确定关联的层
     for pool in pools_src.get("pools") or []:
         for row in pool.get("rows") or []:
-            add_row(row)
+            add_row(row, extra_floors=pool.get("floors") or [])
+    # prefab 主对象可能同时布在同一族多个楼层；这里只补展示关联，不改动 floors.json 的归层归属
+    prefab_floor_links = pools_src.get("prefabMasterFloors") or {}
+    for formation_id, group in groups.items():
+        for linked in prefab_floor_links.get(str(formation_id), []):
+            add_floor_ref(group, linked)
 
-    return [pool_doc(formation_id, product) for formation_id, product in sorted(groups.items())]
+    prefab_ids = set(pools_src.get("prefabMasterIds") or [])
+    return [
+        pool_doc(
+            formation_id,
+            product,
+            "场景布怪" if formation_id in prefab_ids else "常规编队",
+        )
+        for formation_id, product in sorted(groups.items())
+    ]
 
 
 def main(argv: list[str]) -> int:

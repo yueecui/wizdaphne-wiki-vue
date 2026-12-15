@@ -20,6 +20,7 @@
                     <thead class="sticky top-0 z-10">
                         <tr>
                             <th class="w-[9em]">敌群</th>
+                            <th class="w-[8em]">分类</th>
                             <th class="w-[5em]">队伍数</th>
                             <th class="w-[22em]">关联地图 / 层</th>
                             <th>敌人预览</th>
@@ -33,6 +34,7 @@
                             @click="open(pool.id)"
                         >
                             <td class="whitespace-nowrap">{{ pool.id }}</td>
+                            <td class="whitespace-nowrap">{{ pool.category || '常规编队' }}</td>
                             <td>{{ pool.row_count }}</td>
                             <td class="text-left">
                                 <div
@@ -132,10 +134,18 @@ watch(filtered, () => {
     page.value = 1;
 });
 
-/** 只显示能确定的层：地图 · 层 */
+/** 只显示能确定的层；同一地图的多个层合并，避免长串重复地图名 */
 const floorText = (pool: RawEnemyPool) => {
     if (!pool.floors.length) return '—';
-    return pool.floors.map((floor) => `${floor.map_name} · ${floor.name}`).join(' / ');
+    const byMap = new Map<string, string[]>();
+    for (const floor of pool.floors) {
+        const names = byMap.get(floor.map_name) ?? [];
+        names.push(floor.name);
+        byMap.set(floor.map_name, names);
+    }
+    return [...byMap.entries()]
+        .map(([mapName, names]) => `${mapName} · ${names.join(' / ')}`)
+        .join('；');
 };
 
 /** 敌人预览：普通怪 + 强敌合并展示，不再单独标强敌 */

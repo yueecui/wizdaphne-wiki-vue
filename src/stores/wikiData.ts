@@ -809,6 +809,8 @@ export interface RawPoolFloor {
 /** ``Api/GetV2EnemyPool.items``：一条 = 一个敌群 */
 export interface RawEnemyPool {
     id: number;
+    /** 敌群来源：常规编队 / 场景布怪（旧缓存缺字段时按常规编队处理） */
+    category?: string;
     row_count: number;
     lv_ranges: number[][];
     normal_enemies: RawMapEnemyRef[];

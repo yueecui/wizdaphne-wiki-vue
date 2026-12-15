@@ -10,6 +10,7 @@
                                     敌群 {{ poolId ?? '—' }}
                                 </div>
                                 <div v-if="pool" class="text-sm text-gray-400">
+                                    <span class="mr-2">{{ pool.category || '常规编队' }}</span>
                                     <template v-if="pool.floors.length">
                                         <template v-for="(floor, index) in pool.floors" :key="floor.id">
                                             <span v-if="index" class="mx-1 opacity-60">/</span>
