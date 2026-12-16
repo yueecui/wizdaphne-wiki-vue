@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import { Equipment } from './Equipment';
 import { IEquipmentBaseStat, IEquipmentSkill, ISetSkill, type IEquipmentJson } from './types';
 
@@ -16,7 +17,7 @@ export const useEquipmentStore = defineStore('equipment', () => {
 
     // 初始化Promise用于等待数据加载完成
     const initPromise = new Promise<void>((resolve, reject) => {
-        fetch(IS_DEV ? '/equipment.json' : '/api.php?action=lua&module=Api/GetEquipment&format=json&utf8=1').then(
+        huijiApiFetch(IS_DEV ? '/equipment.json' : '/api.php?action=lua&module=Api/GetEquipment&format=json&utf8=1').then(
             (res) => {
                 if (res.ok) {
                     res.json().then((data: IEquipmentJson) => {

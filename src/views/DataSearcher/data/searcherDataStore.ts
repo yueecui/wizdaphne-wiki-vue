@@ -2,6 +2,7 @@ import { useStorage } from '@vueuse/core';
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import type { IAchievementFilter } from '../Achievement/types';
 import { Character } from '../Character/Character';
 import type { ICharacterFilter } from '../Character/types';
@@ -240,7 +241,7 @@ export const useSearcherDataStore = defineStore('searcherData', () => {
         }
 
         try {
-            const response = await fetch(
+            const response = await huijiApiFetch(
                 IS_DEV ? '/data.json' : '/api.php?action=lua&module=Api/GetSearcherData&format=json&utf8=1',
             );
             if (response.ok) {

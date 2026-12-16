@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import { Item } from './Item';
 import type { IItemJson } from './types';
 
@@ -15,7 +16,7 @@ export const useItemStore = defineStore('item', () => {
         isLoading.value = true;
 
         try {
-            const response = await fetch(
+            const response = await huijiApiFetch(
                 IS_DEV
                     ? '/items.json'
                     : '/api.php?action=lua&module=Api/GetItem&format=json&utf8=1',

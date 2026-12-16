@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import { GameMap } from '../Map/Map';
 import type { IMap } from '../Map/types';
 import { RelicBrew } from '../RelicBrew/RelicBrew';
@@ -27,7 +28,7 @@ export const useMonsterStore = defineStore('monster', () => {
         isLoading.value = true;
 
         try {
-            const response = await fetch(
+            const response = await huijiApiFetch(
                 IS_DEV
                     ? '/monster.json'
                     : '/api.php?action=lua&module=Api/GetMonster&format=json&utf8=1',

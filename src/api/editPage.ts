@@ -1,3 +1,5 @@
+import { huijiApiFetch } from './huijiApi';
+
 interface MediawikiApiErrorResponse {
     error: {
         code: string;
@@ -31,7 +33,7 @@ export async function edit({
 }) {
     try {
         const csrfToken = await getCsrfToken();
-        const response = await fetch('/api.php', {
+        const response = await huijiApiFetch('/api.php', {
             method: 'POST',
             body: new URLSearchParams({
                 action: 'edit',
@@ -59,7 +61,7 @@ export async function edit({
 }
 
 async function getCsrfToken(): Promise<string> {
-    const response = await fetch('/api.php?action=query&meta=tokens&type=csrf&format=json');
+    const response = await huijiApiFetch('/api.php?action=query&meta=tokens&type=csrf&format=json');
     const data = await response.json();
     return data.query.tokens.csrftoken;
 }

@@ -23,6 +23,7 @@
  */
 
 import { IS_DEV } from '../util';
+import { huijiApiFetch } from './huijiApi';
 
 export type ModuleName =
     | 'Character'
@@ -135,7 +136,7 @@ const withTimestamp = (url: string) => `${url}${url.includes('?') ? '&' : '?'}_=
 
 async function getJson<T>(url: string): Promise<T> {
     // 数据页会被原地覆盖，不能吃 HTTP 缓存，否则版本变化后仍可能拿到旧内容
-    const response = await fetch(withTimestamp(url), { cache: 'no-store' });
+    const response = await huijiApiFetch(withTimestamp(url), { cache: 'no-store' });
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
 
     const text = await response.text();

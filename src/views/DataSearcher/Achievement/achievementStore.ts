@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import { AchievementItem } from './AchievementItem';
 import type { IAchievementJson } from './types';
 
@@ -15,7 +16,7 @@ export const useAchievementStore = defineStore('achievement', () => {
         isLoading.value = true;
 
         try {
-            const response = await fetch(
+            const response = await huijiApiFetch(
                 IS_DEV ? '/achievement.json' : '/api.php?action=lua&module=Api/GetAchievement&format=json&utf8=1',
             );
 

@@ -23,11 +23,12 @@ const API_URLS = {
     talent: `${WIKI_BASE}/wiki/Data:Talent.json?action=raw&t=` + Date.now(),
 };
 
-// 请求头配置
-const REQUEST_HEADERS = {
+// 请求头配置（匿名 api.php 会被 DragonPit 4.0 闸门拦截，带 X-authkey 走身份档）
+const REQUEST_HEADERS: Record<string, string> = {
     'user-agent': process.env.WIKI_TOOL_UA || 'Yuee-Tool/0.1',
     Accept: 'application/json, text/plain, */*',
     'Content-Type': 'application/json',
+    ...(process.env.WIKI_AUTHKEY ? { 'X-authkey': process.env.WIKI_AUTHKEY } : {}),
 };
 
 // 输出路径（相对本仓库的 public/，可用 WIKI_SCRAPE_OUT 覆盖）

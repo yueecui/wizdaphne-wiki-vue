@@ -2,6 +2,7 @@ import { useLocalStorage } from '@vueuse/core';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IS_DEV } from '../../util';
+import { huijiApiFetch } from '../../api/huijiApi';
 import { DropConfig } from './classes/DropConfig';
 import { FixedRefreshConfig } from './classes/FixedRefreshConfig';
 import type { IDropCategory, IDropConfigFile, IDropRecord } from './type';
@@ -34,7 +35,7 @@ export const useDropRecordStore = defineStore('drop-record', () => {
 
     // 初始化
     const isInit = ref(false);
-    fetch(IS_DEV ? '/dropconfig.json' : '/api.php?action=lua&module=Api/GetDropConfig&format=json&utf8=1').then(
+    huijiApiFetch(IS_DEV ? '/dropconfig.json' : '/api.php?action=lua&module=Api/GetDropConfig&format=json&utf8=1').then(
         (res) => {
             if (res.ok) {
                 res.json().then((data: IDropConfigFile) => {

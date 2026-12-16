@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { MwConfig } from '../../../huiji/MwConfig';
 import { IS_DEV } from '../../../util';
+import { huijiApiFetch } from '../../../api/huijiApi';
 import { useDataV2Store } from '../dataV2Store';
 import { JunkItem, hashString } from './JunkItem';
 import { readJunkCache, writeJunkCache } from './junkCache';
@@ -33,7 +34,7 @@ export const useJunkStore = defineStore('junk-v2', () => {
                 return;
             }
 
-            const response = await fetch(
+            const response = await huijiApiFetch(
                 IS_DEV ? '/junkdata.json' : '/api.php?action=lua&module=Api/GetJunkData&format=json&utf8=1',
             );
 
