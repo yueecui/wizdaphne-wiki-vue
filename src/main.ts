@@ -13,7 +13,7 @@ import { loadAllComponents, startHtmlChangeObserver } from './loader';
     // 根据配置加载所有元素
     await loadAllComponents();
 
-    console.log(`${Package.displayName} loaded! author: ${Package.author}. Version: ${Package.version}`);
+    console.log(`${Package.displayName} loaded! author: ${Package.author}. Build: ${__BUILD_TIME__}`);
 
     // 改为正式环境也挂载，主要问题是弹窗部分需要统一管理，用驾驶室的会分开技术z-index
     const componentProvider = createApp(ComponentProvider);

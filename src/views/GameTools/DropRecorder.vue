@@ -1,9 +1,18 @@
 <template>
     <div class="flex flex-col gap-4 min-h-[480px]">
         <!-- 加载中界面 -->
-        <div v-if="!isInit" class="flex-1 flex items-center justify-center min-h-[400px]">
+        <div v-if="!isInit && !initError" class="flex-1 flex items-center justify-center min-h-[400px]">
             <div class="text-center">
                 <div class="text-lg text-gray-400">加载数据中...</div>
+            </div>
+        </div>
+
+        <!-- 加载失败界面 -->
+        <div v-else-if="initError && !isInit" class="flex-1 flex items-center justify-center min-h-[400px]">
+            <div class="text-center flex flex-col items-center gap-3">
+                <div class="text-lg text-red-400">加载数据失败</div>
+                <div class="text-sm text-gray-400 max-w-[480px] break-all">{{ initError }}</div>
+                <NButton size="small" type="primary" @click="dropRecordStore.loadDropConfig()">重试</NButton>
             </div>
         </div>
 
@@ -64,7 +73,7 @@ defineProps<{
 }>();
 
 const dropRecordStore = useDropRecordStore();
-const { isInit } = storeToRefs(dropRecordStore);
+const { isInit, initError } = storeToRefs(dropRecordStore);
 
 const activeKey = ref('Near');
 

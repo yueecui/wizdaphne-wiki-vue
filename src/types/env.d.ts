@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 
+/** 构建时间（vite.config.ts define 注入，格式 YYYY-MM-DD HH:mm:ss） */
+declare const __BUILD_TIME__: string;
+
 interface ImportMetaEnv {
     readonly VITE_WIKI_PREFIX: string;
     readonly VITE_PORT: string;

@@ -5,8 +5,14 @@ import { fileURLToPath, URL } from 'url';
 import { defineConfig, loadEnv } from 'vite';
 import VueDevTools from 'vite-plugin-vue-devtools';
 
+const formatBuildTime = (date: Date): string => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
+
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
+    const buildTime = formatBuildTime(new Date());
     const env = loadEnv(mode, process.cwd());
     const wikiPrefix = env.VITE_WIKI_PREFIX;
     if (!wikiPrefix) {
@@ -15,6 +21,9 @@ export default defineConfig(({ command, mode }) => {
 
     return {
         base: '',
+        define: {
+            __BUILD_TIME__: JSON.stringify(buildTime),
+        },
         plugins: [vue(), vueJsx(), VueDevTools(), tailwindcss()],
         resolve: {
             alias: {

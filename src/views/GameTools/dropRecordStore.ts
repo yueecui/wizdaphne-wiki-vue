@@ -2,7 +2,7 @@ import { useLocalStorage } from '@vueuse/core';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { IS_DEV } from '../../util';
-import { huijiApiFetch } from '../../api/huijiApi';
+import { huijiApiFetch, readHuijiApiJson } from '../../api/huijiApi';
 import { DropConfig } from './classes/DropConfig';
 import { FixedRefreshConfig } from './classes/FixedRefreshConfig';
 import type { IDropCategory, IDropConfigFile, IDropRecord } from './type';
@@ -35,27 +35,36 @@ export const useDropRecordStore = defineStore('drop-record', () => {
 
     // 初始化
     const isInit = ref(false);
-    huijiApiFetch(IS_DEV ? '/dropconfig.json' : '/api.php?action=lua&module=Api/GetDropConfig&format=json&utf8=1').then(
-        (res) => {
-            if (res.ok) {
-                res.json().then((data: IDropConfigFile) => {
-                    dropConfigs.value = data.drops.map((item) => new DropConfig(item));
-                    dropCategorys.value = data.categorys;
+    const initError = ref('');
 
-                    // 从API获取固定配置，如果没有则使用空数组
-                    if (data.fixed) {
-                        fixedConfigs.value = data.fixed.map((item) => new FixedRefreshConfig(item));
-                    } else {
-                        fixedConfigs.value = [];
-                    }
-
-                    isInit.value = true;
-                });
-            } else {
-                console.error('获取掉落记录配置失败');
+    const loadDropConfig = async () => {
+        initError.value = '';
+        try {
+            const res = await huijiApiFetch(
+                IS_DEV ? '/dropconfig.json' : '/api.php?action=lua&module=Api/GetDropConfig&format=json&utf8=1',
+            );
+            const data = await readHuijiApiJson<IDropConfigFile>(res);
+            if (!Array.isArray(data?.drops) || !Array.isArray(data?.categorys)) {
+                throw new Error('掉落配置数据格式异常');
             }
-        },
-    );
+
+            dropConfigs.value = data.drops.map((item) => new DropConfig(item));
+            dropCategorys.value = data.categorys;
+
+            // 从API获取固定配置，如果没有则使用空数组
+            if (data.fixed) {
+                fixedConfigs.value = data.fixed.map((item) => new FixedRefreshConfig(item));
+            } else {
+                fixedConfigs.value = [];
+            }
+
+            isInit.value = true;
+        } catch (error) {
+            console.error('获取掉落记录配置失败', error);
+            initError.value = error instanceof Error ? error.message : '获取掉落记录配置失败';
+        }
+    };
+    void loadDropConfig();
 
     const getDropCategoryText = (categoryIndex: number) => {
         const category = dropCategorys.value.find((item) => item.i === categoryIndex);
@@ -79,7 +88,9 @@ export const useDropRecordStore = defineStore('drop-record', () => {
         dropCategorys,
 
         isInit,
+        initError,
 
+        loadDropConfig,
         getDropCategoryText,
         getDropConfigsByCategory,
     };
