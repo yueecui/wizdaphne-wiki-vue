@@ -33,6 +33,7 @@ import {
 } from '../api/dbCodec';
 import {
     asArray,
+    asArrayOrMap,
     fetchDataVersion,
     fetchEnums,
     fetchExtra,
@@ -799,6 +800,31 @@ export interface MapCategory {
     floor_ids: number[];
 }
 
+/**
+ * 缓存里没有地图分类（旧缓存 / 远端 maps 为空）时，从地图层的 map_id/map_name
+ * 反推出一份最小分类，保证下拉框可用。`town_name` 等字段缺失但只用于展示副标题。
+ */
+export function deriveMapCategories(floors: RawMapFloor[]): MapCategory[] {
+    const byId = new Map<number, MapCategory>();
+    for (const floor of floors) {
+        if (floor.map_id == null || !floor.map_name) continue;
+        let cat = byId.get(floor.map_id);
+        if (!cat) {
+            cat = {
+                id: floor.map_id,
+                name: floor.map_name,
+                kind: 0,
+                group_id: 0,
+                town_name: '',
+                floor_ids: [],
+            };
+            byId.set(floor.map_id, cat);
+        }
+        cat.floor_ids.push(floor.id);
+    }
+    return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
 /** 敌群能确定关联上的层 */
 export interface RawPoolFloor {
     id: number;
@@ -1390,7 +1416,7 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             fetchModule('Shop'),
             // 敌人：items = 敌人分类，顶层 enemy_pool = 敌群（线上同一个模块）
             fetchModule('Enemy'),
-            // 地图：map = 层，map_meta.maps = 分类标签
+            // 地图：map = 层，map_meta = 分类标签（fetchModule 归一到 maps）
             fetchModule('Map'),
             // 敌群：线上随 Enemy 一起返回；DEV 仍读单独的 mock 快照
             IS_DEV ? fetchModule('EnemyPool') : Promise.resolve(null),
@@ -1414,7 +1440,8 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             shops: shopPayload.items.map((row) => decodeDoc<ShopDoc>(row as never, SHOP_FIELDS)),
             enemies: enemyPayload.items.map((row) => decodeDoc<RawEnemy>(row as never, ENEMY_FIELDS)),
             mapFloors: mapPayload.items.map((row) => decodeDoc<RawMapFloor>(row as never, MAP_FIELDS)),
-            mapCategories: asArray<MapCategory>(mapPayload.maps),
+            // 兼容数组 / 对象映射两种分类快照形态
+            mapCategories: asArrayOrMap<MapCategory>(mapPayload.maps),
             // 线上敌群在 `enemy_pool`，DEV 从单独的 EnemyPool mock 读
             enemyPools: asArray<unknown>(enemyPayload.enemyPool ?? poolPayload?.items)
                 .map((row) => decodeDoc<RawEnemyPool>(row as never, ENEMY_POOL_FIELDS)),
@@ -1547,7 +1574,11 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             shops: shopRows,
             enemies: enemyRows,
             mapFloors: mapRows,
-            mapCategories: (mapCategoriesRow?.value as MapCategory[]) ?? [],
+            // 旧缓存可能没有 mapCategories：从地图层反推，避免下拉框「无数据」
+            mapCategories:
+                ((mapCategoriesRow?.value as MapCategory[]) ?? []).length
+                    ? ((mapCategoriesRow?.value as MapCategory[]) ?? [])
+                    : deriveMapCategories(mapRows),
             enemyPools: poolRows,
             // 旧缓存里可能存着数组形态，读出来也统一还原
             enums: normalizeEnums(enumRow?.value),
@@ -1581,15 +1612,18 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
         const remote = await fetchDataVersion();
         const cachedVersion = (await database.meta.get('dataVersion'))?.value as number | undefined;
         const cachedExtraVersion = (await database.meta.get('extraVersion'))?.value as number | undefined;
-        const [cachedSkills, cachedItems, cachedEnemies, cachedMaps, cachedPools] = await Promise.all([
-            database.skills.count(),
-            database.items.count(),
-            // 敌人表是后加的：老缓存版本号一致但表是空的，必须补一次下载
-            database.enemies.count(),
-            // 地图 / 敌群同理（v5 新增）
-            database.mapFloors.count(),
-            database.enemyPools.count(),
-        ]);
+        const [cachedSkills, cachedItems, cachedEnemies, cachedMaps, cachedPools, cachedCategories] =
+            await Promise.all([
+                database.skills.count(),
+                database.items.count(),
+                // 敌人表是后加的：老缓存版本号一致但表是空的，必须补一次下载
+                database.enemies.count(),
+                // 地图 / 敌群同理（v5 新增）
+                database.mapFloors.count(),
+                database.enemyPools.count(),
+                // 地图分类存在 meta 里：老缓存可能缺这行，不能因为其他表齐全就跳过刷新
+                database.meta.get('mapCategories'),
+            ]);
 
         const needsRefresh =
             cachedSkills === 0 ||
@@ -1597,6 +1631,8 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             cachedEnemies === 0 ||
             cachedMaps === 0 ||
             cachedPools === 0 ||
+            !Array.isArray(cachedCategories?.value) ||
+            ((cachedCategories?.value as unknown[])?.length ?? 0) === 0 ||
             cachedVersion === undefined ||
             (remote !== null && remote.version !== cachedVersion);
 

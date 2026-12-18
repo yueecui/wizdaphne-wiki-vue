@@ -96,8 +96,9 @@ export interface ModulePayload<T = unknown> {
      */
     baseStat?: unknown;
     /**
-     * ``Api/GetV2Map`` 顶层：地图分类（层是 `map`）。线上在 ``map_meta.maps``，
-     * mock 在顶层 ``maps``；与 ``jobs`` 一样不进 items，避免每层重复分类信息。
+     * ``Api/GetV2Map`` 归一化后的地图分类（层是 `map`）。
+     * 线上原始顶层是 `map_meta`（本身即分类数组），mock 快照是顶层 `maps`；
+     * 这里统一到 `maps`，与 ``jobs`` 一样不进 items，避免每层重复分类信息。
      */
     maps?: unknown;
     /** ``Api/GetV2Character`` 顶层：职业列表（原 ``Api/GetV2Job`` 的 items） */
@@ -117,6 +118,16 @@ export interface ModulePayload<T = unknown> {
 
 /** 把 ``jobs`` / ``relics`` 这类顶层命名数组统一成数组（缺省为空） */
 export const asArray = <T = unknown>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+/**
+ * 与 `asArray` 类似，但额外兼容对象映射形态（如 `{ "1": {...}, "2": {...} }`）：
+ * 地图分类在部分历史快照里可能是对象而非数组，统一成数组后再交给调用方。
+ */
+export const asArrayOrMap = <T = unknown>(value: unknown): T[] => {
+    if (Array.isArray(value)) return value as T[];
+    if (value && typeof value === 'object') return Object.values(value) as T[];
+    return [];
+};
 
 const mockUrl = (name: string) => `${import.meta.env.BASE_URL}mock/${name}Response.json`;
 /**
@@ -259,7 +270,11 @@ export async function fetchModule<T = unknown>(name: ModuleName): Promise<Module
         enemyPool: payload?.enemy_pool,
         relicsExtra: payload?.relics_extra,
         relicsCategories: payload?.relics_ccate,
-        // 线上 `GetV2Map` 把分类放在 `map_meta.maps`，mock 仍是顶层 `maps`
-        maps: payload?.maps ?? (payload?.map_meta as { maps?: unknown } | undefined)?.maps,
+        // 线上 `GetV2Map` 的 `map_meta` 本身就是分类数组；mock 快照是顶层 `maps`。
+        // 末项兜底兼容个别历史快照里的 `map_meta.maps` 形态。
+        maps:
+            payload?.maps ??
+            payload?.map_meta ??
+            (payload?.map_meta as { maps?: unknown } | undefined)?.maps,
     };
 }
