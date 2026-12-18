@@ -700,3 +700,30 @@ def shop_condition_extra() -> dict[str, str]:
             continue
         out[str(int(cid))] = text_value
     return out
+
+
+#: 强化布怪楼层 ID -> 层名的人工映射（线上 ``Data:EnemyOverrideFloor.tabx``，由
+#: ``uploadDataToWiki.ts`` 自动追加新 id、人工补层名；``build_mock.py`` 读快照
+#: 生成 ``Api/GetV2Extra.enemyOverrideFloor``）
+ENEMY_OVERRIDE_FLOOR_WIKI = os.path.join(WIKI_TABX_DIR, "Data_EnemyOverrideFloor.tabx.json")
+
+
+def enemy_override_floor_extra() -> dict[str, str]:
+    """``Data:EnemyOverrideFloor.tabx`` 快照 -> ``{"703901": "二号街-商贩街-", …}``。
+
+    键是强化里的布怪楼层 ID（字符串），值是人工写的中文层名；`name` 空着的行跳过，
+    前端查不到就退回地图数据 / 原始层号。
+    """
+    out: dict[str, str] = {}
+    for row in read_wiki_tabx(ENEMY_OVERRIDE_FLOOR_WIKI):
+        floor_id = row.get("id")
+        if floor_id is None or str(floor_id).strip() == "":
+            continue
+        name = row.get("name")
+        if name is None:
+            continue
+        name = str(name).strip()
+        if not name:
+            continue
+        out[str(int(floor_id))] = name
+    return out

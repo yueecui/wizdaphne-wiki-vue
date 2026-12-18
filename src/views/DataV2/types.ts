@@ -652,6 +652,21 @@ export interface EnemyInterrupt {
     conditions: EnemyAiCondition[];
 }
 
+/** 布怪点专属参数覆盖（EnemyLayout.override_param_id -> EnemyParamOverride） */
+export interface EnemyOverride {
+    id: number;
+    floor: number;
+    layout_id: number;
+    level_min: number;
+    level_max: number;
+    dungeon_level_collection: number;
+    count: number;
+    stats: Partial<Record<string, Partial<EnemyStat>>>;
+    factors: Record<string, number>;
+    resist: Record<string, number>;
+    freeze: Partial<EnemyFreeze>;
+}
+
 /** 一个出现变体（一个 Enemy 行） */
 export interface EnemyVariant extends LocalizedName {
     id: number;
@@ -686,6 +701,7 @@ export interface EnemyVariant extends LocalizedName {
     stats: Record<string, EnemyStat>;
     resist: Record<string, number>;
     freeze: EnemyFreeze;
+    overrides?: EnemyOverride[];
 }
 
 /** 一条 = 一个 EnemyCategory（图鉴条目 + 只在解包数据里存在的分类） */

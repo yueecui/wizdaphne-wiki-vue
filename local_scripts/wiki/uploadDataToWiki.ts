@@ -48,6 +48,9 @@
  * 没有对应表）：把本地 ``ShopResponse.json`` 里新出现的 ``Shop.lineup_condition_id``
  * **追加**成新行（``name`` 留空等人工补，已有行不覆盖），页面不存在时按默认表头新建。
  *
+ * 敌人跑完后还会按 ``Data:EffectKind.json`` 的方式检查 ``Data:EnemyOverrideFloor.tabx``：
+ * 把本地新出现的强化布怪楼层 ID **追加**进去，线上已有行（含人工填写的层名）不覆盖。
+ *
  * 最后会重建 ``Data:成就.tabx``：先抓线上旧表，交给 ``build_achievement.py``
  * 合并解包 ``AchievementMasterData``（保留旧 id、补 ``uid``、追加新增条目），
  * 再整体回写；内容无变化则跳过。``--only achievement`` 可只跑这一步。
@@ -58,6 +61,7 @@
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only skill          # 只传一类
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only achievement    # 只更新成就 tabx
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only shop-condition # 只补商店出现条件 tabx
+ *   yarn "[UPDATE 3] 上传到 wiki" -- --only enemy-override-floor # 只补强化布怪楼层映射 tabx
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only skill --limit 100  # 试传前 100 条
  *   yarn "[UPDATE 3] 上传到 wiki" -- --dry-run             # 只本地预览，不登录不写 wiki
  *   yarn "[UPDATE 3] 上传到 wiki" -- --concurrency 20      # 并发数（默认 10）
@@ -93,6 +97,26 @@ const MOCK_DIR = path.join(ROOT, 'public', 'mock');
 const ACHIEVEMENT_TABX_TITLE = 'Data:成就.tabx';
 const ACHIEVEMENT_TABX_WORK = path.join(ROOT, 'local_scripts', 'work', 'achievement.tabx.json');
 const ACHIEVEMENT_BUILD_SCRIPT = path.join(ROOT, 'local_scripts', 'clean', 'build_achievement.py');
+/** 强化布怪楼层映射表（Data:EnemyOverrideFloor.tabx）：按 EffectKind 方式追补新楼层 ID */
+const ENEMY_OVERRIDE_FLOOR_TITLE = 'Data:EnemyOverrideFloor.tabx';
+const ENEMY_OVERRIDE_FLOOR_LOCAL = path.join(
+    ROOT,
+    'local_scripts',
+    'work',
+    'wiki',
+    'Data_EnemyOverrideFloorLocal.tabx.json',
+);
+const ENEMY_OVERRIDE_FLOOR_SCHEMA = {
+    description: {
+        zh: '强化布怪楼层 ID 到层名的映射；已有行由人工维护，脚本只追加新楼层 ID。',
+    },
+    schema: {
+        fields: [
+            { name: 'id', type: 'number', title: { en: 'id', zh: '层ID' } },
+            { name: 'name', type: 'string', title: { en: 'name', zh: '层名' } },
+        ],
+    },
+};
 /** 效果种类名表（Data:EffectKind.json）：追补解包里出现、页面上没有的新效果种类 */
 const EFFECT_KIND_TITLE = 'Data:EffectKind.json';
 const EFFECT_KIND_LOCAL = path.join(ROOT, 'local_scripts', 'work', 'clean', 'skill', 'effect_kinds.json');
@@ -823,6 +847,113 @@ export async function syncShopCondition(
     return { added: addedIds.length, total, created };
 }
 
+// ==================== 手工补充表：Data:EnemyOverrideFloor.tabx ====================
+
+/**
+ * 把本地新出现的强化布怪楼层 ID 追加到 ``Data:EnemyOverrideFloor.tabx``。
+ *
+ * 行为与 ``Data:EffectKind.json`` 一致：线上已有行一律保留（人工填写的 layer name 不覆盖），
+ * 只补本地表里还没有的 ID；页面不存在时按本地表整表新建。本地源由分析脚本生成在
+ * ``local_scripts/work/wiki/Data_EnemyOverrideFloorLocal.tabx.json``。
+ */
+export async function syncEnemyOverrideFloor(
+    bot: HuijiWiki,
+    options: { dryRun?: boolean } = {},
+): Promise<{ added: number; total: number; created: boolean }> {
+    if (!existsSync(ENEMY_OVERRIDE_FLOOR_LOCAL)) {
+        console.log(
+            `  ${ENEMY_OVERRIDE_FLOOR_TITLE}: 本地缺少 ${ENEMY_OVERRIDE_FLOOR_LOCAL}，跳过`,
+        );
+        return { added: 0, total: 0, created: false };
+    }
+
+    const local = await readJson<{
+        schema?: TabxPage['schema'];
+        data?: unknown[][];
+    }>(ENEMY_OVERRIDE_FLOOR_LOCAL);
+    const localRows: unknown[][] = [];
+    for (const row of local.data ?? []) {
+        const id = Number(row?.[0]);
+        if (!Number.isFinite(id) || id <= 0) continue;
+        localRows.push([id, row?.[1] ?? null]);
+    }
+    if (localRows.length === 0) {
+        console.log(`  ${ENEMY_OVERRIDE_FLOOR_TITLE}: 本地表为空，跳过`);
+        return { added: 0, total: 0, created: false };
+    }
+
+    const page = await bot.getPageRawTextByTitle(ENEMY_OVERRIDE_FLOOR_TITLE);
+    let tabx: TabxPage;
+    let created = false;
+    let addedIds: number[] = [];
+
+    if (!page?.content?.trim()) {
+        tabx = {
+            description: ENEMY_OVERRIDE_FLOOR_SCHEMA.description,
+            schema: local.schema ?? ENEMY_OVERRIDE_FLOOR_SCHEMA.schema,
+            data: localRows,
+        } as TabxPage;
+        created = true;
+        addedIds = localRows.map((row) => Number(row[0]));
+        console.log(`  ${ENEMY_OVERRIDE_FLOOR_TITLE}: 页面不存在，新建 ${localRows.length} 行`);
+    } else {
+        try {
+            tabx = JSON.parse(page.content) as TabxPage;
+        } catch {
+            throw new Error(`${ENEMY_OVERRIDE_FLOOR_TITLE} 不是合法 JSON，已跳过（不覆盖手工数据）`);
+        }
+        if (!Array.isArray(tabx.data) || !Array.isArray(tabx.schema?.fields)) {
+            throw new Error(`${ENEMY_OVERRIDE_FLOOR_TITLE} 缺少 schema.fields / data，已跳过`);
+        }
+        const fields = tabx.schema.fields.map((field) => field.name);
+        const idIndex = fields.indexOf('id');
+        const nameIndex = fields.indexOf('name');
+        if (idIndex < 0 || nameIndex < 0) {
+            throw new Error(`${ENEMY_OVERRIDE_FLOOR_TITLE} 的 schema 缺少 id / name 字段`);
+        }
+
+        const known = new Map<number, unknown[]>();
+        for (const row of tabx.data) {
+            const id = Number(row[idIndex]);
+            if (Number.isFinite(id) && !known.has(id)) known.set(id, row);
+        }
+        for (const row of localRows) {
+            const id = Number(row[0]);
+            if (known.has(id)) continue;
+            const values = fields.map((field) => {
+                if (field === 'id') return id;
+                if (field === 'name') return row[1];
+                return null;
+            });
+            tabx.data.push(values);
+            known.set(id, values);
+            addedIds.push(id);
+        }
+
+        if (addedIds.length === 0) {
+            console.log(
+                `  ${ENEMY_OVERRIDE_FLOOR_TITLE}: 没有新楼层（现有 ${tabx.data.length} 行）`,
+            );
+            return { added: 0, total: tabx.data.length, created: false };
+        }
+        console.log(
+            `  ${ENEMY_OVERRIDE_FLOOR_TITLE}: 追加 ${addedIds.length} 个楼层 -> ${tabx.data.length} 行` +
+                `（${addedIds.join(', ')}）`,
+        );
+    }
+
+    const total = tabx.data.length;
+    if (options.dryRun) return { added: addedIds.length, total, created };
+
+    const res = await bot.editPage(
+        ENEMY_OVERRIDE_FLOOR_TITLE,
+        JSON.stringify(tabx, null, 4),
+        { summary: created ? `新建强化布怪楼层映射表（${total} 行）` : `追加 ${addedIds.length} 个强化布怪楼层` },
+    );
+    if (res.error) throw new Error(res.error.info ?? JSON.stringify(res.error));
+    return { added: addedIds.length, total, created };
+}
+
 // ==================== 效果种类名表：Data:EffectKind.json ====================
 
 /** 解包 `effect_kinds.json` 里单个效果种类的形状（只取需要的两个字段） */
@@ -967,7 +1098,7 @@ const parseArgs = () => {
     };
 
     const only = valueOf('--only');
-    const extraOnly = ['achievement', 'shop-condition'];
+    const extraOnly = ['achievement', 'shop-condition', 'enemy-override-floor'];
     if (only && !(only in KINDS) && !extraOnly.includes(only)) {
         throw new Error(`--only 需要以下之一: ${[...Object.keys(KINDS), ...extraOnly].join(', ')}`);
     }
@@ -997,6 +1128,10 @@ const parseArgs = () => {
         achievement: !only || only === 'achievement',
         // 商店跑完顺带补条件表；单独跑时用 --only shop-condition
         shopCondition: only ? only === 'shop-condition' : kinds.includes('shop'),
+        // 敌人跑完顺带补楼层映射表；单独跑时用 --only enemy-override-floor
+        enemyOverrideFloor: only
+            ? only === 'enemy' || only === 'enemy-override-floor'
+            : kinds.includes('enemy'),
     };
 };
 
@@ -1025,7 +1160,16 @@ async function syncCharacterStory(
 }
 
 async function main(): Promise<void> {
-    const { kinds, concurrency, limit, force, dryRun, achievement, shopCondition } = parseArgs();
+    const {
+        kinds,
+        concurrency,
+        limit,
+        force,
+        dryRun,
+        achievement,
+        shopCondition,
+        enemyOverrideFloor,
+    } = parseArgs();
 
     if (!WIKI_PREFIX || !WIKI_AUTHKEY) {
         throw new Error('缺少环境变量 VITE_WIKI_PREFIX / WIKI_AUTHKEY（见 .env.example）');
@@ -1113,6 +1257,19 @@ async function main(): Promise<void> {
         } catch (err) {
             failedTotal++;
             console.error(`  × ${SHOP_CONDITION_TITLE} 同步失败: ${err instanceof Error ? err.message : err}`);
+        }
+    }
+
+    // 强化布怪楼层映射表：按 EffectKind 方式补本地新出现的楼层 ID，线上已有行不动
+    if (enemyOverrideFloor) {
+        console.log(`\n===== enemy-override-floor (${ENEMY_OVERRIDE_FLOOR_TITLE}) =====`);
+        try {
+            await syncEnemyOverrideFloor(bot, { dryRun });
+        } catch (err) {
+            failedTotal++;
+            console.error(
+                `  × ${ENEMY_OVERRIDE_FLOOR_TITLE} 同步失败: ${err instanceof Error ? err.message : err}`,
+            );
         }
     }
 

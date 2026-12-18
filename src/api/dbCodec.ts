@@ -553,6 +553,40 @@ const ENEMY_FREEZE: FieldSpec[] = [
     { long: 'intelligence', short: 'iq', kind: 'num' },
 ];
 
+/** override 的字段是稀疏的：缺失不能被补成 0，否则会覆盖掉基础数值 */
+const ENEMY_OVERRIDE_STAT: FieldSpec[] = [
+    { long: 'base', short: 'b', kind: 'raw' },
+    { long: 'growth', short: 'g', kind: 'raw' },
+    { long: 'correction', short: 'cr', kind: 'raw' },
+    { long: 'min', short: 'lo', kind: 'raw' },
+    { long: 'max', short: 'hi', kind: 'raw' },
+];
+
+const ENEMY_OVERRIDE_FREEZE: FieldSpec[] = [
+    { long: 'half', short: 'h', kind: 'raw' },
+    { long: 'full', short: 'f', kind: 'raw' },
+    { long: 'break', short: 'b', kind: 'raw' },
+    { long: 'recovery', short: 'r', kind: 'raw' },
+    { long: 'wait_min', short: 'wm', kind: 'raw' },
+    { long: 'wait_max', short: 'wx', kind: 'raw' },
+    { long: 'intelligence', short: 'iq', kind: 'raw' },
+];
+
+/** 布怪点专属参数覆盖：stats 是稀疏数值块，factors 是 <stat>_factor 百分比 */
+const ENEMY_OVERRIDE: FieldSpec[] = [
+    { long: 'id', short: 'i', kind: 'raw' },
+    { long: 'floor', short: 'fl', kind: 'num' },
+    { long: 'layout_id', short: 'li', kind: 'raw' },
+    { long: 'level_min', short: 'l0', kind: 'num' },
+    { long: 'level_max', short: 'l1', kind: 'num' },
+    { long: 'dungeon_level_collection', short: 'dc', kind: 'num' },
+    { long: 'count', short: 'c', kind: 'num' },
+    { long: 'stats', short: 'st', kind: 'map', fields: ENEMY_OVERRIDE_STAT },
+    { long: 'factors', short: 'f', kind: 'numMap' },
+    { long: 'resist', short: 'r', kind: 'numMap' },
+    { long: 'freeze', short: 'fz', kind: 'obj', fields: ENEMY_OVERRIDE_FREEZE },
+];
+
 /** 体型统计：同一分类下可能出现多种 body_size */
 const ENEMY_BODY: FieldSpec[] = [
     { long: 'size', short: 's', kind: 'numArr' },
@@ -627,6 +661,7 @@ const ENEMY_VARIANT: FieldSpec[] = [
     { long: 'stats', short: 'st', kind: 'map', fields: ENEMY_STAT },
     { long: 'resist', short: 'rs', kind: 'numMap' },
     { long: 'freeze', short: 'fz', kind: 'obj', fields: ENEMY_FREEZE },
+    { long: 'overrides', short: 'ov', kind: 'objArr', fields: ENEMY_OVERRIDE },
 ];
 
 /** 一条 = 一个 EnemyCategory（图鉴条目 + 只在解包数据里存在的分类） */

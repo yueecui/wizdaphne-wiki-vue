@@ -32,6 +32,7 @@ required) so the frontend can be developed against DEV mocks:
     relicCategory     遗物推荐类别可选项与顺序
     characterExtra    角色卡池组 / 上线日期 / 声优（``config/Data_CharacterExtra.tabx.xlsx``）
     shopCondition     商店商品的出现条件文案（wiki 的 ``Data:ShopCondition.tabx``）
+    enemyOverrideFloor 强化布怪楼层 ID 到层名的映射（wiki 的 ``Data:EnemyOverrideFloor.tabx``）
 
 ``EffectKindResponse.json``（效果种类名的手改表）不在这里生成：那份数据只在 wiki 上
 手工维护（``Data:EffectKind.json``），DEV 直接把同名文件放到 ``public/mock``，
@@ -69,6 +70,7 @@ from common import (  # noqa: E402
     as_list,
     character_extra,
     character_rates,
+    enemy_override_floor_extra,
     read_config_json,
     read_wiki_tabx,
     relic_extra,
@@ -662,6 +664,40 @@ ENEMY_AI_RULE = [
     ("skills", "s", "objArr", ENEMY_AI_SKILL),
 ]
 
+# override 里的数值字段是稀疏的：缺失不能被解码成 0，否则会把基础值整块抹掉。
+ENEMY_OVERRIDE_STAT = [
+    ("base", "b", "raw"),
+    ("growth", "g", "raw"),
+    ("correction", "cr", "raw"),
+    ("min", "lo", "raw"),
+    ("max", "hi", "raw"),
+]
+
+ENEMY_OVERRIDE_FREEZE = [
+    ("half", "h", "raw"),
+    ("full", "f", "raw"),
+    ("break", "b", "raw"),
+    ("recovery", "r", "raw"),
+    ("wait_min", "wm", "raw"),
+    ("wait_max", "wx", "raw"),
+    ("intelligence", "iq", "raw"),
+]
+
+# 布怪点专属覆盖：stats 是稀疏数值块，factors 是 <stat>_factor 百分比
+ENEMY_OVERRIDE = [
+    ("id", "i", "raw"),
+    ("floor", "fl", "num"),
+    ("layout_id", "li", "raw"),
+    ("level_min", "l0", "num"),
+    ("level_max", "l1", "num"),
+    ("dungeon_level_collection", "dc", "num"),
+    ("count", "c", "num"),
+    ("stats", "st", "map", ENEMY_OVERRIDE_STAT),
+    ("factors", "f", "numMap"),
+    ("resist", "r", "numMap"),
+    ("freeze", "fz", "obj", ENEMY_OVERRIDE_FREEZE),
+]
+
 #: 一个出现变体：参数 id + 等级区间 + 技能 + 该变体的完整数值
 ENEMY_VARIANT = [
     ("id", "i", "raw"),
@@ -702,6 +738,7 @@ ENEMY_VARIANT = [
     ("stats", "st", "map", ENEMY_STAT),
     ("resist", "rs", "numMap"),
     ("freeze", "fz", "obj", ENEMY_FREEZE),
+    ("overrides", "ov", "objArr", ENEMY_OVERRIDE),
 ]
 
 #: 一条 = 一个 EnemyCategory（图鉴条目 + 只在解包数据里存在的分类）
@@ -1121,6 +1158,8 @@ def main(argv: list[str]) -> int:
         "characterExtra": char_extra,
         # 商店商品「出现条件」文案（线上 Data:ShopCondition.tabx，键 = 条件 id 字符串）
         "shopCondition": shop_condition_extra(),
+        # 强化布怪楼层 ID -> 层名（线上 Data:EnemyOverrideFloor.tabx，update2 抓本地快照）
+        "enemyOverrideFloor": enemy_override_floor_extra(),
     }
     extra_version = int(
         hashlib.md5(json.dumps(extra_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:8],

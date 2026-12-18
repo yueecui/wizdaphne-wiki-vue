@@ -29,6 +29,7 @@ import type {
     EffectKind,
     EnemyAiCondition,
     EnemyListItem,
+    EnemyOverride,
     EnemyVariant,
     EquipmentBaseStat,
     EquipmentListItem,
@@ -670,6 +671,19 @@ export const useDataV2Store = defineStore('data-v2', () => {
             stats: raw.stats ?? {},
             resist: raw.resist ?? {},
             freeze: raw.freeze ?? { ...EMPTY_FREEZE },
+            overrides: (raw.overrides ?? []).map<EnemyOverride>((item) => ({
+                id: item.id,
+                floor: item.floor,
+                layout_id: item.layout_id,
+                level_min: item.level_min,
+                level_max: item.level_max,
+                dungeon_level_collection: item.dungeon_level_collection,
+                count: item.count,
+                stats: item.stats ?? {},
+                factors: item.factors ?? {},
+                resist: item.resist ?? {},
+                freeze: item.freeze ?? {},
+            })),
         };
     };
 

@@ -29,6 +29,14 @@
                                     v-if="canEdit"
                                     size="tiny"
                                     quaternary
+                                    @click="copyVariantTemplate"
+                                >
+                                    复制 {{ copyTemplateLabel }}
+                                </NButton>
+                                <NButton
+                                    v-if="canEdit"
+                                    size="tiny"
+                                    quaternary
                                     @click="showRaw = !showRaw"
                                 >
                                     {{ showRaw ? '隐藏 JSON' : '原始 JSON' }}
@@ -43,48 +51,60 @@
                         <div v-else class="flex-1 min-h-0 flex flex-col">
                             <!-- 变体 / 等级：所有页共用，置顶，固定不随翻页滚动 -->
                             <div class="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 bg-[#312721] border-b! border-[#463d38]!">
-                                <span class="text-xs opacity-60">变体（{{ row.variants.length }}）</span>
-                                <NSelect
-                                    v-if="row.variants.length > 1"
-                                    v-model:value="variantIndex"
-                                    :options="variantOptions"
-                                    size="small"
-                                    class="w-[26rem]!"
-                                />
-                                <span v-else class="text-xs opacity-60">仅 1 种</span>
-                                <span class="text-xs opacity-60 ml-2">等级</span>
-                                <NSlider
-                                    v-if="levelRange"
-                                    v-model:value="level"
-                                    :min="levelRange[0]"
-                                    :max="levelRange[1]"
-                                    :step="1"
-                                    :tooltip="false"
-                                    class="w-[12rem]!"
-                                />
-                                <NInputNumber
-                                    v-else
-                                    v-model:value="level"
-                                    size="small"
-                                    :min="1"
-                                    :max="999"
-                                    class="w-24!"
-                                />
-                                <span class="text-xs text-light">
-                                    Lv {{ level }}
-                                    <span v-if="levelRange" class="opacity-50">
-                                        （{{ levelRange[0] }}-{{ levelRange[1] }}）
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <span class="text-xs opacity-60">变体（{{ row.variants.length }}）</span>
+                                    <NSelect
+                                        v-if="row.variants.length > 1"
+                                        v-model:value="variantIndex"
+                                        :options="variantOptions"
+                                        size="small"
+                                        class="w-[20rem]!"
+                                    />
+                                    <span v-else class="text-xs opacity-60">仅 1 种</span>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <span class="text-xs opacity-60">强化（{{ overrideOptions.length }}）</span>
+                                    <NSelect
+                                        v-if="overrideOptions.length"
+                                        :value="selectedOverrideId"
+                                        :options="overrideOptions"
+                                        size="small"
+                                        class="w-[16rem]!"
+                                        @update:value="onOverrideUpdate"
+                                    />
+                                    <span v-else class="text-xs opacity-60">无</span>
+                                    <span v-if="activeOverride" class="text-xs text-amber-300">
+                                        HP×{{ activeOverride.factors?.hp ?? 100 }}%
                                     </span>
-                                </span>
-                                <NButton
-                                    v-if="canEdit"
-                                    size="small"
-                                    type="primary"
-                                    class="ml-auto"
-                                    @click="copyVariantTemplate"
-                                >
-                                    复制 {{ copyTemplateLabel }}
-                                </NButton>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <span class="text-xs opacity-60">等级</span>
+                                    <NSlider
+                                        v-if="levelRange"
+                                        v-model:value="level"
+                                        :min="levelRange[0]"
+                                        :max="levelRange[1]"
+                                        :step="1"
+                                        :tooltip="false"
+                                        :disabled="Boolean(activeOverride && activeOverride.level_min === activeOverride.level_max)"
+                                        class="w-[12rem]!"
+                                    />
+                                    <NInputNumber
+                                        v-else
+                                        v-model:value="level"
+                                        size="small"
+                                        :min="1"
+                                        :max="999"
+                                        :disabled="Boolean(activeOverride && activeOverride.level_min === activeOverride.level_max)"
+                                        class="w-24!"
+                                    />
+                                    <span class="text-xs text-light">
+                                        Lv {{ level }}
+                                        <span v-if="levelRange" class="opacity-50">
+                                            （{{ levelRange[0] }}-{{ levelRange[1] }}）
+                                        </span>
+                                    </span>
+                                </div>
                             </div>
 
                             <div class="flex-1 min-h-0 overflow-y-auto thin-scrollbar p-4">
@@ -547,7 +567,7 @@
 
 <script setup lang="ts">
 import { NButton, NEmpty, NInputNumber, NModal, NSelect, NSlider, NTabPane, NTabs } from 'naive-ui';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import ElementIcon from '../../components/ElementIcon.vue';
 import WikiImg from '../../components/huiji/WikiImg.vue';
 import { MwConfig } from '../../huiji/MwConfig';
@@ -560,7 +580,7 @@ import MapFloorModal from './MapFloorModal.vue';
 import EnemyPoolModal from './EnemyPoolModal.vue';
 import { useDataV2Store } from './dataV2Store';
 import { templateBody } from './useCopyMenu';
-import type { EnemyAiCondition, EnemyInterrupt, EnemyStat, Ref, SkillRef } from './types';
+import type { EnemyAiCondition, EnemyFreeze, EnemyInterrupt, EnemyOverride, EnemyStat, Ref, SkillRef } from './types';
 
 defineOptions({ name: '敌人详情ModalV2' });
 
@@ -653,6 +673,10 @@ const openPool = (id: number) => {
 // ---------- 变体 / 等级 / 翻页 ----------
 const variantIndex = ref(0);
 const level = ref(1);
+/** 当前选中的布怪点参数覆盖；null = 基础数值 */
+const selectedOverrideId = ref(-1);
+/** 由 override 反向切换变体时，避免变体 watcher 把 override 清掉 */
+const switchingForOverride = ref(false);
 
 /** 根据传入的实例 id（变体 id）定位要选中的变体下标；找不到或没传则默认第 0 个 */
 const variantIndexOf = (id: number | null | undefined): number => {
@@ -747,6 +771,7 @@ watch(
     () => props.enemyId,
     () => {
         variantIndex.value = variantIndexOf(props.enemyVariantId);
+        selectedOverrideId.value = -1;
         activeTab.value = 'info';
     },
     { immediate: true },
@@ -756,7 +781,10 @@ watch(
 watch(
     () => props.enemyVariantId,
     () => {
-        if (props.enemyId != null) variantIndex.value = variantIndexOf(props.enemyVariantId);
+        if (props.enemyId != null) {
+            variantIndex.value = variantIndexOf(props.enemyVariantId);
+            selectedOverrideId.value = -1;
+        }
     },
     { immediate: true },
 );
@@ -766,7 +794,10 @@ watch(
 // row 更新，但前两个 watch 的依赖（enemyId / enemyVariantId）没变，不会再触发，
 // 于是永远停在第一个变体。这里补一个对 row 的 watch，数据就绪后按 enemyVariantId 重定位
 watch(row, () => {
-    if (props.enemyId != null) variantIndex.value = variantIndexOf(props.enemyVariantId);
+    if (props.enemyId != null) {
+        variantIndex.value = variantIndexOf(props.enemyVariantId);
+        selectedOverrideId.value = -1;
+    }
 });
 
 /** 等级区间文案：只有上下限不同才写成区间，否则就是一个等级 */
@@ -790,44 +821,142 @@ const variantOptions = computed(() =>
 
 const variant = computed(() => row.value?.variants[variantIndex.value] ?? null);
 
+/** 整个分类下所有 override；选中非当前变体的 override 时要自动切到对应变体 */
+const overrideChoices = computed(() => {
+    const byId = new Map<number, EnemyOverride & { variantIndex: number }>();
+    (row.value?.variants ?? []).forEach((item, index) => {
+        for (const override of item.overrides ?? []) {
+            if (byId.has(override.id)) continue;
+            byId.set(override.id, { ...override, variantIndex: index });
+        }
+    });
+    return [...byId.values()].sort((a, b) => a.floor - b.floor || a.level_min - b.level_min || a.id - b.id);
+});
+
+const activeOverride = computed(() =>
+    variant.value?.overrides?.find((item) => item.id === selectedOverrideId.value) ?? null,
+);
+
+/** 楼层 ID 能查到就显示层名，查不到保留 ID，避免整串编号刷屏 */
+const floorNameOf = (floorId: number) => {
+    const manual = wiki.enemyOverrideFloors[String(floorId)];
+    if (manual) return manual;
+    const floor = store.mapFloorById.get(floorId);
+    return floor?.name || floor?.map_name || `层${floorId}`;
+};
+
+const overrideChoiceLabel = (item: EnemyOverride) =>
+    `${item.id} ${floorNameOf(item.floor)}`.replace(/\s+/g, ' ').trim();
+
+/** 未选强化时列出全部；选中某个强化后只列当前变体自己的强化 */
+const visibleOverrideChoices = computed(() => {
+    if (selectedOverrideId.value < 0 || !activeOverride.value) return overrideChoices.value;
+    const seen = new Set<number>();
+    const rows: (EnemyOverride & { variantIndex: number })[] = [];
+    for (const item of variant.value?.overrides ?? []) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        rows.push({ ...item, variantIndex: variantIndex.value });
+    }
+    return rows.sort((a, b) => a.floor - b.floor || a.level_min - b.level_min || a.id - b.id);
+});
+
+const overrideOptions = computed(() => [
+    { value: -1, label: '无' },
+    ...visibleOverrideChoices.value.map((item) => ({
+        value: item.id,
+        label: overrideChoiceLabel(item),
+    })),
+]);
+
+const onOverrideUpdate = async (value: number) => {
+    if (value < 0) {
+        selectedOverrideId.value = -1;
+        return;
+    }
+    const choice = overrideChoices.value.find((item) => item.id === value);
+    if (!choice) return;
+    switchingForOverride.value = true;
+    selectedOverrideId.value = value;
+    variantIndex.value = choice.variantIndex;
+    await nextTick();
+    switchingForOverride.value = false;
+};
+
+// 玩家手动换变体时清掉 override；由 override 反向切换变体时保留
+watch(variantIndex, () => {
+    if (!switchingForOverride.value) selectedOverrideId.value = -1;
+});
+
 watch(
-    variant,
-    (value) => {
-        level.value = value?.level_min || 1;
+    [variant, activeOverride],
+    () => {
+        level.value = activeOverride.value?.level_min || variant.value?.level_min || 1;
     },
     { immediate: true },
 );
 
 /** 等级区间（``EnemyLayout`` 里的出现楼层）；没区间时退化成一个数字输入框 */
 const levelRange = computed<[number, number] | null>(() => {
+    const override = activeOverride.value;
     const item = variant.value;
     if (!item) return null;
-    const low = item.level_min || 1;
-    const high = item.level_max || low;
+    const low = override?.level_min || item.level_min || 1;
+    const high = override?.level_max || item.level_max || low;
     return high > low ? [low, high] : null;
 });
 
 // ---------- 数值计算 ----------
+/** 被 override 改动过的数字统一用琥珀色强调 */
+const OVERRIDE_CLS = 'text-amber-300 font-semibold';
+
+/** 取当前变体在 override 后的公式输入；override 只覆盖实际写出的字段 */
+const effectiveStat = (key: string): EnemyStat | null => {
+    const base = variant.value?.stats?.[key];
+    const over = activeOverride.value?.stats?.[key];
+    if (!base && !over) return null;
+    return {
+        base: over?.base ?? base?.base ?? 0,
+        growth: over?.growth ?? base?.growth ?? 0,
+        correction: over?.correction ?? base?.correction ?? 100,
+        min: over?.min ?? base?.min ?? 100,
+        max: over?.max ?? base?.max ?? 100,
+    };
+};
+
+const factorOf = (key: string) => activeOverride.value?.factors?.[key] ?? 100;
+
+/** 该属性是否被当前 override 改动（基础值或倍率） */
+const isStatOverridden = (key: string) => {
+    const override = activeOverride.value;
+    if (!override) return false;
+    return Boolean(
+        (override.stats && key in override.stats)
+        || (override.factors && key in override.factors),
+    );
+};
+
 /**
- * 敌人属性：`(base + growth * lv / 100) * correction / 100`，向上取整。
- * 用参考站的哥布林 Lv2 校验过（攻击 27 / 防御 33 / 隐蔽 -7）。
+ * 敌人属性：`(base + growth * lv / 100) * correction / 100 * factor / 100`，向上取整。
+ * 用参考站的哥布林 Lv2 校验过（攻击 27 / 防御 33 / 隐蔽 -7）；factor 是布怪点专属倍率。
  */
 const statValue = (key: string): number | null => {
-    const stat: EnemyStat | undefined = variant.value?.stats?.[key];
+    const stat = effectiveStat(key);
     if (!stat) return null;
     const correction = (stat.correction || 100) / 100;
-    const raw = (stat.base + (stat.growth * level.value) / 100) * correction;
+    const raw = (stat.base + (stat.growth * level.value) / 100) * correction * (factorOf(key) / 100);
     return Math.ceil(raw);
 };
 
-/** HP 浮动只作用于 base 部分：`base * fluctuation% + growth * lv / 100` */
+/** HP 浮动只作用于 base 部分：`base * fluctuation% + growth * lv / 100`，再乘 override 倍率 */
 const hpRange = computed<[number, number] | null>(() => {
-    const stat: EnemyStat | undefined = variant.value?.stats?.hp;
+    const stat = effectiveStat('hp');
     if (!stat) return null;
     const correction = (stat.correction || 100) / 100;
+    const factor = factorOf('hp') / 100;
     const growth = (stat.growth * level.value) / 100;
-    const low = (stat.base * ((stat.min || 100) / 100) + growth) * correction;
-    const high = (stat.base * ((stat.max || 100) / 100) + growth) * correction;
+    const low = (stat.base * ((stat.min || 100) / 100) + growth) * correction * factor;
+    const high = (stat.base * ((stat.max || 100) / 100) + growth) * correction * factor;
     return [Math.floor(low), Math.ceil(high)];
 });
 
@@ -997,16 +1126,26 @@ const poolRows = computed(() => {
         }));
 });
 
+const freezeValue = (key: keyof EnemyFreeze) =>
+    activeOverride.value?.freeze?.[key] ?? variant.value?.freeze?.[key] ?? 0;
+
 const freezePairs = computed(() => {
-    const freeze = variant.value?.freeze ?? row.value?.freeze;
-    if (!freeze && !row.value) return [];
+    if (!variant.value && !row.value) return [];
     const relic = row.value?.no ? store.relicByMonsterNo.get(row.value.no) : undefined;
+    const cell = (label: string, key: keyof EnemyFreeze, suffix: string): PairCell => {
+        const value = freezeValue(key);
+        return {
+            label,
+            value: value ? `${value}${suffix}` : '—',
+            cls: activeOverride.value?.freeze && key in activeOverride.value.freeze ? OVERRIDE_CLS : undefined,
+        };
+    };
     return pairs([
-        { label: '半冻结', value: freeze?.half ? `${freeze.half} 层` : '—' },
-        { label: '完全冻结', value: freeze?.full ? `${freeze.full} 层` : '—' },
-        { label: '破冰', value: freeze?.break ? `${freeze.break} 层` : '—' },
-        { label: '自然回复', value: freeze?.recovery ? `${freeze.recovery}%` : '—' },
-        { label: '智力', value: String(freeze?.intelligence ?? 0) },
+        cell('半冻结', 'half', ' 层'),
+        cell('完全冻结', 'full', ' 层'),
+        cell('破冰', 'break', ' 层'),
+        cell('自然回复', 'recovery', '%'),
+        { label: '智力', value: String(freezeValue('intelligence')) },
         {
             label: '遗物',
             value: relic ? (relic.name ?? `#${relic.id}`) : '—',
@@ -1019,12 +1158,13 @@ const freezePairs = computed(() => {
 const statPairs = computed(() =>
     pairsByColumn(
         STAT_ROWS.map(([key, label]) => {
+            const cls = isStatOverridden(key) ? OVERRIDE_CLS : undefined;
             if (key === 'hp' && hpRange.value) {
                 const [low, high] = hpRange.value;
-                return { label, value: low === high ? String(low) : `${low}～${high}` };
+                return { label, value: low === high ? String(low) : `${low}～${high}`, cls };
             }
             const value = statValue(key);
-            return { label, value: value == null ? '0' : String(value) };
+            return { label, value: value == null ? '0' : String(value), cls };
         }),
     ),
 );
@@ -1034,7 +1174,8 @@ const statPairs = computed(() =>
  * 不能回退分类里那份（`common_block` 取的是同分类多数变体的值），
  * 否则像 703104000「数金币的杀人鬼梅丽」这种独有的首领变体会显示成普通变体的 100%。
  */
-const resistOf = (key: string) => variant.value?.resist?.[key] ?? 0;
+const resistOf = (key: string) =>
+    activeOverride.value?.resist?.[key] ?? variant.value?.resist?.[key] ?? 0;
 
 const resistPairs = computed(() =>
     pairsByColumn(
@@ -1046,6 +1187,8 @@ const resistPairs = computed(() =>
             if (num === 0) cls = 'text-red-600';
             else if (num < 100) cls = 'text-red-400';
             else if (num > 100) cls = 'text-green-400';
+            // override 明确改过的抗性用琥珀色强调，盖掉基准色
+            if (activeOverride.value?.resist && key in activeOverride.value.resist) cls = OVERRIDE_CLS;
             return { label, value: `${num}%`, cls };
         }),
     ),

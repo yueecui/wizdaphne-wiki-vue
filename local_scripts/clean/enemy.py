@@ -5,7 +5,8 @@ Input : ``out/masterdata``
         ``CollectionEnemy``   bestiary entry (list number + zh / ja / en name)
         ``Enemy``             one row per spawn variant (kind / param / ai / skills)
         ``EnemyParam``        base / growth / correction + resistances
-        ``EnemyParamOverride`` exp id -> hp / attack / magic / initiative factor
+        ``EnemyParamOverride`` override_param_id -> hp / attack / magic / initiative factor
+        ``EnemyLayout``       ``override_param_id`` 按布怪点覆盖敌人参数（楼层专属强化）
         ``EnemyAi``           ``ai_id`` -> 行动技能组（解包时撞名成 ``GuestCharacterAi~2``）
         ``EnemySkillGroup``   skill group id -> skill rows（weight 0 = 不由 AI 随机选择）
         ``EnemyInterruptAction`` ``ai_id`` -> 插入（割り込み）技能
@@ -178,6 +179,19 @@ def freeze_block(param: dict, intelligence: int) -> dict:
         out["wait_min"] = low
     if high and high != 100:
         out["wait_max"] = high
+    return out
+
+
+def factor_block(param: dict) -> dict:
+    """``EnemyParamOverride`` 的 ``<stat>_factor`` -> ``{stat: percent}``。
+
+    100% 是原值，不写出来；前端遇到缺项就当作不放大。
+    """
+    out = {}
+    for key in STAT_KEYS:
+        value = param.get(key + "_factor")
+        if value and value != 100:
+            out[key] = value
     return out
 
 
@@ -486,6 +500,7 @@ def main(argv: list[str]) -> int:
     categories = {row["id"]: row for row in load("EnemyCategory")}
     collection = {row["enemy_category_id"]: row for row in load("CollectionEnemy")}
     params = {row["id"]: row for row in load("EnemyParam")}
+    overrides = {row["id"]: row for row in load("EnemyParamOverride")}
     skill_rows = load("Skill")
     skill_by_row = {row["id"]: skill_identification(row) for row in skill_rows}
     #: 技能行 id -> 等级（同一 identification 的多级技能，行 id 末尾两位就是等级）
@@ -548,6 +563,38 @@ def main(argv: list[str]) -> int:
             span[0] = min(span[0] or low, low)
         if high:
             span[1] = max(span[1], high)
+
+    # 布怪点专属覆盖：同一个 override 可能出现在多个坐标，按 (id, 楼层, 等级) 聚合，
+    # 前端只需要让玩家选「哪一种强化」，不需要逐个坐标列出来。
+    layout_overrides: dict[int, dict[tuple, dict]] = collections.defaultdict(dict)
+    for row in load("EnemyLayout"):
+        override_id = row.get("override_param_id")
+        if not override_id or override_id not in overrides:
+            continue
+        override = overrides[override_id]
+        level = row.get("level") or 0
+        max_level = row.get("max_level") or level
+        key = (
+            override_id,
+            row["layout_id"] // 1_000_000,
+            level,
+            max_level,
+            row.get("dungeon_level_collection") or 0,
+        )
+        entry = layout_overrides[row["enemy_id"]].setdefault(key, {
+            "id": override_id,
+            "floor": key[1],
+            "layout_id": row["layout_id"],
+            "level_min": level,
+            "level_max": max_level,
+            "dungeon_level_collection": key[4],
+            "count": 0,
+            "stats": stat_block(override),
+            "factors": factor_block(override),
+            "resist": resist_block(override),
+            "freeze": freeze_block(override, 0),
+        })
+        entry["count"] += 1
 
     by_category: dict[int, list] = collections.defaultdict(list)
     for row in load("Enemy"):
@@ -631,6 +678,10 @@ def main(argv: list[str]) -> int:
                 "stats": stat,
                 "resist": resist_block(param),
                 "freeze": freeze_block(param, row.get("intelligence") or 0),
+                "overrides": [
+                    drop_empty(entry)
+                    for _, entry in sorted(layout_overrides.get(enemy_id, {}).items())
+                ],
             }
             # 变体自己的名字 / 头像：多数与分类相同（不写，列表与详情直接用分类的），
             # 不同的才写出来 —— 例如 1033 的第二形态「人斩罗刹月桃」有自己的名字与立绘

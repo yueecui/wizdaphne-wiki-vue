@@ -78,6 +78,12 @@ export interface ExtraPayload {
      * 源文件是 wiki 的 ``Data:ShopCondition.tabx``，官方 masterdata 里没有这张表。
      */
     shopCondition: unknown;
+    /**
+     * 强化布怪楼层 ID 到层名的映射。两种形状都认：
+     * ``{ "<层 ID>": "层名" }`` 或 tabx 行 ``[{ id, name }]`` / ``[[id, 层名]]``。
+     * 线上源文件是 wiki 的 ``Data:EnemyOverrideFloor.tabx``。
+     */
+    enemyOverrideFloor: unknown;
 }
 
 export interface ModulePayload<T = unknown> {
@@ -227,6 +233,7 @@ export async function fetchExtra(): Promise<ExtraPayload> {
         characterExtra: asList(payload.characterExtra),
         // 形状由调用方归一化：对象 / 数组（`[{id,name}]`、`[[id,name]]`）都收
         shopCondition: payload.shopCondition ?? null,
+        enemyOverrideFloor: payload.enemyOverrideFloor ?? null,
     };
 }
 
