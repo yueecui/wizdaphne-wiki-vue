@@ -476,6 +476,12 @@
                                                     <div class="text-light">
                                                         敌群 {{ pool.id }}
                                                         <span
+                                                            v-if="pool.category !== '常规编队'"
+                                                            class="ml-1 text-xs text-amber-300"
+                                                        >
+                                                            {{ pool.category }}
+                                                        </span>
+                                                        <span
                                                             v-if="pool.notorious"
                                                             class="ml-1 text-xs text-red-400"
                                                         >
@@ -547,6 +553,7 @@ import WikiImg from '../../components/huiji/WikiImg.vue';
 import { MwConfig } from '../../huiji/MwConfig';
 import ThemeConfigProvider from '../../layout/ThemeConfigProvider.vue';
 import { useWikiDataStore } from '../../stores/wikiData';
+import type { RawEnemyPool } from '../../stores/wikiData';
 import { ELEMENT_TYPE } from '../DataSearcher/data/enum';
 import SkillModal from './SkillModal.vue';
 import MapFloorModal from './MapFloorModal.vue';
@@ -965,18 +972,26 @@ const spawnRows = computed(() => {
  * 所属敌群：反查包含当前变体的敌群（敌群里的 ``enemy_id`` 是出现变体 id，
  * 与出没地同口径，按 ``variant.id`` 比对）。强敌 / 普通敌分别记在
  * ``notorious_enemies`` / ``normal_enemies`` 里。
+ *
+ * 场景布怪等 prefab 敌群的敌人关系可能只体现在 ``formations[].members``，
+ * 没有同步进 ne/sn 汇总，因此再按编队成员兜底反查一次，避免漏掉这类敌群。
  */
 const poolRows = computed(() => {
     const item = variant.value;
     if (item == null || !store.enemyPools?.length) return [];
     const id = item.id;
+    const inSummary = (pool: RawEnemyPool) =>
+        (pool.normal_enemies ?? []).some((e) => e.enemy_id === id) ||
+        (pool.notorious_enemies ?? []).some((e) => e.enemy_id === id);
+    const inFormations = (pool: RawEnemyPool) =>
+        (pool.formations ?? []).some((formation) =>
+            (formation.members ?? []).some((member) => member.enemy_id === id),
+        );
     return store.enemyPools
-        .filter((pool) =>
-            (pool.normal_enemies ?? []).some((e) => e.enemy_id === id) ||
-            (pool.notorious_enemies ?? []).some((e) => e.enemy_id === id),
-        )
+        .filter((pool) => inSummary(pool) || inFormations(pool))
         .map((pool) => ({
             id: pool.id,
+            category: pool.category || '常规编队',
             notorious: (pool.notorious_enemies ?? []).some((e) => e.enemy_id === id),
             floors: pool.floors ?? [],
         }));

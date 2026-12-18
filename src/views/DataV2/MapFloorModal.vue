@@ -120,6 +120,16 @@
                                         >
                                             <div class="flex items-center gap-2">
                                                 <span class="text-light font-bold">敌群 {{ group.id }}</span>
+                                                <span
+                                                    class="text-xs"
+                                                    :class="
+                                                        group.category === '常规编队'
+                                                            ? 'opacity-60'
+                                                            : 'text-amber-300'
+                                                    "
+                                                >
+                                                    {{ group.category }}
+                                                </span>
                                                 <span class="text-xs opacity-60">{{ group.formations.length }} 行</span>
                                             </div>
                                             <MapFormationTable :formations="group.formations" />
@@ -191,15 +201,48 @@ const rows = computed(() => {
     });
 });
 
-/** 敌群按 formation_id 分组：百分比按同一敌群计算才有参考意义 */
+/**
+ * 敌群按 formation_id 分组：百分比按同一敌群计算才有参考意义。
+ * 来源有两部分：
+ *  - 本层自身的 formations（常规编队，写在 map.json 的层里）；
+ *  - 通过 `enemyPools[].floors` 关联到本层的敌群编队：场景布怪这类 prefab
+ *    布怪只写进 enemyPool、不回写 map.json，必须单独并进来，否则地图页看不到。
+ * 两组都按 formation_id 归并到一起，避免同一敌群被拆成两块。
+ */
 const formationGroups = computed(() => {
     const groups = new Map<number, RawMapFormation[]>();
-    for (const row of floor.value?.formations ?? []) {
+    const categories = new Map<number, string>();
+    const push = (row: RawMapFormation, category: string) => {
         const list = groups.get(row.formation_id) ?? [];
         list.push(row);
         groups.set(row.formation_id, list);
+        if (!categories.has(row.formation_id)) categories.set(row.formation_id, category);
+    };
+
+    // 本层自身的常规编队（build_pools 也会把它们写进 enemyPool，先记下 id 避免重复）
+    const ownIds = new Set<number>();
+    for (const row of floor.value?.formations ?? []) {
+        ownIds.add(row.formation_id);
+        push(row, '常规编队');
     }
-    return [...groups.entries()].map(([id, formations]) => ({ id, formations }));
+
+    // 只补本层没有的编队：场景布怪等 prefab 布怪只存在于 enemyPool，靠 floors 关联到本层
+    const floorId = props.floorId;
+    if (floorId != null) {
+        for (const pool of store.enemyPools ?? []) {
+            if (!(pool.floors ?? []).some((f) => f.id === floorId)) continue;
+            for (const row of pool.formations ?? []) {
+                if (ownIds.has(row.formation_id)) continue;
+                push(row, pool.category || '常规编队');
+            }
+        }
+    }
+
+    return [...groups.entries()].map(([id, formations]) => ({
+        id,
+        formations,
+        category: categories.get(id) ?? '常规编队',
+    }));
 });
 
 const enemyModal = ref(false);
