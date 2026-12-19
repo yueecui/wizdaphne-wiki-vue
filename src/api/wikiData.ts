@@ -84,6 +84,12 @@ export interface ExtraPayload {
      * 线上源文件是 wiki 的 ``Data:EnemyOverrideFloor.tabx``。
      */
     enemyOverrideFloor: unknown;
+    /**
+     * 地图版本 ID 到标注文案的映射。两种形状都认：
+     * ``{ "<版本 ID>": "标注" }`` 或 tabx 行 ``[{ id, name }]`` / ``[[id, 标注]]``。
+     * 线上源文件是 wiki 的 ``Data:MapVersionLabel.tabx``。
+     */
+    mapVersionLabel: unknown;
 }
 
 export interface ModulePayload<T = unknown> {
@@ -234,6 +240,7 @@ export async function fetchExtra(): Promise<ExtraPayload> {
         // 形状由调用方归一化：对象 / 数组（`[{id,name}]`、`[[id,name]]`）都收
         shopCondition: payload.shopCondition ?? null,
         enemyOverrideFloor: payload.enemyOverrideFloor ?? null,
+        mapVersionLabel: payload.mapVersionLabel ?? null,
     };
 }
 

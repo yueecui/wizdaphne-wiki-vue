@@ -14,6 +14,18 @@
                                     ID {{ floorId ?? '—' }}
                                     <template v-if="floor">· 区域 {{ floor.area_id }}</template>
                                 </div>
+                                <div class="mt-2 flex items-center gap-2">
+                                    <span class="text-xs opacity-60">版本</span>
+                                    <NSelect
+                                        v-model:value="localVersionId"
+                                        :options="versionOptions"
+                                        clearable
+                                        filterable
+                                        size="small"
+                                        placeholder="地图版本"
+                                        class="w-56!"
+                                    />
+                                </div>
                             </div>
                             <div class="flex items-center gap-3 shrink-0">
                                 <NButton size="tiny" quaternary @click="close">关闭</NButton>
@@ -27,7 +39,7 @@
                             <NTabs v-model:value="activeTab" type="card" size="small">
                                 <NTabPane
                                     name="enemies"
-                                    :tab="`敌人（${floor.normal_enemies.length + floor.notorious_enemies.length}）`"
+                                    :tab="`敌人（${normalRefs.length + notoriousRefs.length}）`"
                                 >
                                     <div class="flex flex-col gap-4">
                                         <div class="flex flex-col gap-2">
@@ -89,14 +101,16 @@
                                             <div v-else class="text-xs opacity-60">无</div>
                                         </div>
 
-                                        <div v-if="floor.notorious_enemies.length" class="flex flex-col gap-2">
+                                        <div v-if="notoriousRefs.length" class="flex flex-col gap-2">
                                             <div class="flex items-center gap-2">
-                                                <span class="text-light font-bold">定点强敌</span>
-                                                <span class="text-xs opacity-60">{{ floor.notorious_enemies.length }} 种</span>
+                                                <span class="text-light font-bold">
+                                                    {{ hasNotorious ? '恶名昭彰的魔物（NM）' : '定点强敌' }}
+                                                </span>
+                                                <span class="text-xs opacity-60">{{ notoriousRefs.length }} 种</span>
                                             </div>
                                             <div class="flex flex-wrap gap-1">
                                                 <NTag
-                                                    v-for="enemy in floor.notorious_enemies"
+                                                    v-for="enemy in notoriousRefs"
                                                     :key="enemy.enemy_id"
                                                     size="small"
                                                     type="error"
@@ -150,8 +164,8 @@
 </template>
 
 <script setup lang="ts">
-import { NButton, NEmpty, NModal, NTabPane, NTabs, NTag } from 'naive-ui';
-import { computed, ref } from 'vue';
+import { NButton, NEmpty, NModal, NSelect, NTabPane, NTabs, NTag } from 'naive-ui';
+import { computed, ref, watch } from 'vue';
 import ThemeConfigProvider from '../../layout/ThemeConfigProvider.vue';
 import EnemyModal from './EnemyModal.vue';
 import MapFormationTable from './MapFormationTable.vue';
@@ -162,12 +176,38 @@ import type { RelicDoc } from './relicTypes';
 
 defineOptions({ name: '地图层详情Modal' });
 
-const props = defineProps<{ show: boolean; floorId: number | null }>();
+const props = defineProps<{ show: boolean; floorId: number | null; versionId?: string | null }>();
 const emit = defineEmits<{ 'update:show': [value: boolean] }>();
 
 const store = useDataV2Store();
 
+/** 弹窗内版本独立：打开时取一次页面筛选值，之后切换不回写页面 */
+const localVersionId = ref<string | null>(props.versionId ?? null);
+watch(
+    () => [props.show, props.floorId] as const,
+    ([show]) => {
+        if (show) localVersionId.value = props.versionId ?? null;
+    },
+    { immediate: true },
+);
+
 const floor = computed(() => (props.floorId == null ? null : (store.mapFloorById.get(props.floorId) ?? null)));
+const activeVariant = computed(() =>
+    localVersionId.value
+        ? (floor.value?.variants ?? []).find((item) => item.version_id === localVersionId.value) ?? null
+        : null,
+);
+const versionOptions = computed(() => {
+    const floorRow = floor.value;
+    if (!floorRow) return [];
+    const ids = new Set(
+        store.floorVersionIds(floorRow.id).filter((id) => store.floorVersionHasPool(floorRow.id, id)),
+    );
+    if (localVersionId.value && store.floorVersionHasPool(floorRow.id, localVersionId.value)) {
+        ids.add(localVersionId.value);
+    }
+    return [...ids].map((id) => ({ value: id, label: store.mapVersionLabelOf(floorRow.map_id, id) }));
+});
 
 /** 卡片页签：敌人 / 敌群（样式对齐敌群 modal） */
 const activeTab = ref('enemies');
@@ -176,30 +216,6 @@ const levelText = (enemy: RawMapEnemyRef) =>
     enemy.lv_min === enemy.lv_max ? String(enemy.lv_min) : `${enemy.lv_min}-${enemy.lv_max}`;
 
 const enemyName = (id: number) => store.enemyNameOf(id);
-
-/** 普通怪物表：图鉴ID / 名字 / 种族 / 属性 / 弱点 / 遗物 */
-const rows = computed(() => {
-    const floorRow = floor.value;
-    if (!floorRow) return [];
-    return floorRow.normal_enemies.map((ref) => {
-        const hit = store.enemyVariantById.get(ref.enemy_id);
-        const enemy = hit?.enemy;
-        const no = enemy?.no ?? null;
-        return {
-            id: ref.enemy_id,
-            categoryId: enemy?.id ?? null,
-            no,
-            name: enemyName(ref.enemy_id),
-            // 变体专属名（与分类不同名的形态），没有则空
-            alias: store.enemyVariantName(hit?.variant),
-            race: enemy?.race.name ?? '—',
-            attrs: (enemy?.attribute ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
-            weaks: (enemy?.weak ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
-            relic: no == null ? null : (store.relicByMonsterNo.get(no) ?? null),
-            front: store.inFrontRow(floorRow.formations, ref.enemy_id),
-        };
-    });
-});
 
 /**
  * 敌群按 formation_id 分组：百分比按同一敌群计算才有参考意义。
@@ -213,6 +229,7 @@ const formationGroups = computed(() => {
     const groups = new Map<number, RawMapFormation[]>();
     const categories = new Map<number, string>();
     const push = (row: RawMapFormation, category: string) => {
+        if (!store.matchesMapVersion(floor.value?.map_id, localVersionId.value, row)) return;
         const list = groups.get(row.formation_id) ?? [];
         list.push(row);
         groups.set(row.formation_id, list);
@@ -243,6 +260,70 @@ const formationGroups = computed(() => {
         formations,
         category: categories.get(id) ?? '常规编队',
     }));
+});
+
+/** 当前版本下真正参与刷新的编队行；敌人 tab 从这里现算，和敌群弹窗保持一致 */
+const versionFormations = computed(() => formationGroups.value.flatMap((group) => group.formations));
+const refsFromFormations = computed(() => {
+    const normal = new Map<number, RawMapEnemyRef>();
+    const notorious = new Map<number, RawMapEnemyRef>();
+    const add = (bucket: Map<number, RawMapEnemyRef>, member: RawMapFormation['members'][number]) => {
+        const current = bucket.get(member.enemy_id);
+        if (current) {
+            current.lv_min = Math.min(current.lv_min, member.lv_min);
+            current.lv_max = Math.max(current.lv_max, member.lv_max);
+            current.rows += 1;
+            return;
+        }
+        bucket.set(member.enemy_id, {
+            enemy_id: member.enemy_id,
+            lv_min: member.lv_min,
+            lv_max: member.lv_max,
+            rows: 1,
+        });
+    };
+    for (const row of versionFormations.value) {
+        for (const member of row.members) {
+            add(member.notorious ? notorious : normal, member);
+        }
+    }
+    return { normal: [...normal.values()], notorious: [...notorious.values()] };
+});
+const hasFormationData = computed(() => versionFormations.value.length > 0);
+const normalRefs = computed(() =>
+    hasFormationData.value
+        ? refsFromFormations.value.normal
+        : activeVariant.value?.normal_enemies ?? floor.value?.normal_enemies ?? [],
+);
+const notoriousRefs = computed(() =>
+    hasFormationData.value
+        ? refsFromFormations.value.notorious
+        : activeVariant.value?.notorious_enemies ?? floor.value?.notorious_enemies ?? [],
+);
+const hasNotorious = computed(() => notoriousRefs.value.length > 0);
+
+/** 普通怪物表：图鉴ID / 名字 / 种族 / 属性 / 弱点 / 遗物 */
+const rows = computed(() => {
+    const floorRow = floor.value;
+    if (!floorRow) return [];
+    return normalRefs.value.map((ref) => {
+        const hit = store.enemyVariantById.get(ref.enemy_id);
+        const enemy = hit?.enemy;
+        const no = enemy?.no ?? null;
+        return {
+            id: ref.enemy_id,
+            categoryId: enemy?.id ?? null,
+            no,
+            name: enemyName(ref.enemy_id),
+            // 变体专属名（与分类不同名的形态），没有则空
+            alias: store.enemyVariantName(hit?.variant),
+            race: enemy?.race.name ?? '—',
+            attrs: (enemy?.attribute ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
+            weaks: (enemy?.weak ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
+            relic: no == null ? null : (store.relicByMonsterNo.get(no) ?? null),
+            front: store.inFrontRow(versionFormations.value, ref.enemy_id),
+        };
+    });
 });
 
 const enemyModal = ref(false);

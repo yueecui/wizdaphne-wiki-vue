@@ -779,6 +779,9 @@ export interface RawMapFormation {
     trap_id: number;
     rare_trap_id: number;
     condition_id: number;
+    /** 地图版本 ID（活动版 / 常驻版 / 条件版本 / default） */
+    version_id?: string;
+    version_label?: string;
     respawn_kind: number;
     symbol_id: number;
     symbol_kind: number;
@@ -787,6 +790,28 @@ export interface RawMapFormation {
     covert: number;
     win_condition: number;
     members: RawMapMember[];
+}
+
+/** 地图版本：活动版 / 常驻版 / 条件分支 / 默认 */
+export interface RawMapVersion {
+    id: string;
+    label: string;
+    kind: string;
+    schedule_id?: number;
+    event_id?: number;
+    is_permanent?: boolean;
+    mission_group_id?: number;
+    floor_ids?: number[];
+    condition_ids?: number[];
+}
+
+/** 某版本下楼层实际出现的敌人 */
+export interface RawFloorVariant {
+    version_id: string;
+    version_label?: string;
+    normal_enemies: RawMapEnemyRef[];
+    notorious_enemies: RawMapEnemyRef[];
+    formation_ids?: number[];
 }
 
 /** ``Api/GetV2Map.items``：一条 = 一层（DungeonFloor） */
@@ -801,6 +826,8 @@ export interface RawMapFloor {
     floor_attribute: number;
     enemy_placement: number[];
     bgm: string;
+    version_ids?: string[];
+    variants?: RawFloorVariant[];
     normal_enemies: RawMapEnemyRef[];
     notorious_enemies: RawMapEnemyRef[];
     formations: RawMapFormation[];
@@ -814,6 +841,7 @@ export interface MapCategory {
     group_id: number;
     town_name: string;
     floor_ids: number[];
+    versions?: RawMapVersion[];
 }
 
 /**
@@ -848,6 +876,19 @@ export interface RawPoolFloor {
     map_name: string;
 }
 
+/** 某版本下敌群的实际成员与等级 */
+export interface RawPoolVariant {
+    version_id: string;
+    version_label?: string;
+    row_count: number;
+    lv_ranges: number[][];
+    normal_enemies: RawMapEnemyRef[];
+    notorious_enemies: RawMapEnemyRef[];
+    notorious?: boolean;
+    notorious_label?: string;
+    formations: RawMapFormation[];
+}
+
 /** ``Api/GetV2EnemyPool.items``：一条 = 一个敌群 */
 export interface RawEnemyPool {
     id: number;
@@ -857,6 +898,8 @@ export interface RawEnemyPool {
     notorious?: boolean;
     /** NM 展示名，正常为空 */
     notorious_label?: string;
+    version_ids?: string[];
+    variants?: RawPoolVariant[];
     row_count: number;
     lv_ranges: number[][];
     normal_enemies: RawMapEnemyRef[];
@@ -883,7 +926,7 @@ const DB_NAME = 'wizdaphne-wiki-v2';
  * ``Data:Version.json`` 不由上传脚本维护，光上传数据不会触发重下，
  * 所以这里 bump 一版，让老缓存整体重建（含旧的杂物整理缓存）。
  */
-export const DB_SCHEMA_VERSION = 17;
+export const DB_SCHEMA_VERSION = 18;
 
 /**
  * 杂物整理结果（官网抓包 → JunkItem 全量几率组合）。
@@ -1094,7 +1137,7 @@ export interface EquipmentExtraRow {
     sou?: string[];
 }
 
-/** 人工表（``Api/GetV2Extra``）解出来的八块 */
+/** 人工表（``Api/GetV2Extra``）解出来的九块 */
 interface ExtraSections {
     characterExtras: Record<number, RawCharacterExtra>;
     equipmentBaseStat: Record<string, EquipmentBaseStatEntry>;
@@ -1106,6 +1149,8 @@ interface ExtraSections {
     shopConditions: Record<string, string>;
     /** 强化布怪楼层 ID 到层名：``{ "<层 ID>": "层名" }`` */
     enemyOverrideFloors: Record<string, string>;
+    /** 地图版本 ID 到标注文案：``{ "<版本 ID>": "标注" }`` */
+    mapVersionLabels: Record<string, string>;
 }
 
 const emptyExtraSections = (): ExtraSections => ({
@@ -1117,6 +1162,7 @@ const emptyExtraSections = (): ExtraSections => ({
     effectKinds: null,
     shopConditions: {},
     enemyOverrideFloors: {},
+    mapVersionLabels: {},
 });
 
 /** 从一行里取文案：字符串，或 `{ name / text / label / title / desc }` */
@@ -1187,6 +1233,7 @@ function idNameMap(raw: unknown, label: string): Record<string, string> {
 
 const shopConditionMap = (raw: unknown) => idNameMap(raw, 'shopCondition');
 const enemyOverrideFloorMap = (raw: unknown) => idNameMap(raw, 'enemyOverrideFloor');
+const mapVersionLabelMap = (raw: unknown) => idNameMap(raw, 'mapVersionLabel');
 
 /**
  * 装备特典分类 / 获取途径合并进装备行：人工表里有这条就整条覆盖，
@@ -1242,10 +1289,11 @@ function decodeExtraSections(
         effectKinds: extra?.effectKinds ?? fallback.kinds ?? null,
         shopConditions: shopConditionMap(extra?.shopCondition),
         enemyOverrideFloors: enemyOverrideFloorMap(extra?.enemyOverrideFloor),
+        mapVersionLabels: mapVersionLabelMap(extra?.mapVersionLabel),
     };
 }
 
-/** 人工表八块 + 版本号写进 meta 的行（键名沿用旧结构，老缓存也能读） */
+/** 人工表九块 + 版本号写进 meta 的行（键名沿用旧结构，老缓存也能读） */
 const extraMetaRows = (sections: ExtraSections, version: number): MetaRow[] => [
     { key: 'extraVersion', value: version },
     { key: 'characterExtras', value: sections.characterExtras },
@@ -1256,6 +1304,7 @@ const extraMetaRows = (sections: ExtraSections, version: number): MetaRow[] => [
     { key: 'effectKindNames', value: sections.effectKinds ?? {} },
     { key: 'shopConditions', value: sections.shopConditions },
     { key: 'enemyOverrideFloors', value: sections.enemyOverrideFloors },
+    { key: 'mapVersionLabels', value: sections.mapVersionLabels },
 ];
 
 export const useWikiDataStore = defineStore('wiki-data', () => {
@@ -1290,6 +1339,8 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
     const shopConditions = ref<Record<string, string>>({});
     /** ``Api/GetV2Extra.enemyOverrideFloor``，键是强化布怪楼层 ID */
     const enemyOverrideFloors = ref<Record<string, string>>({});
+    /** ``Api/GetV2Extra.mapVersionLabel``，键是地图版本 ID */
+    const mapVersionLabels = ref<Record<string, string>>({});
 
     /** 原始（未合并人工表）的装备 / 遗物：人工表单独刷新时按它们重算 */
     let rawEquipments: RawEquipment[] = [];
@@ -1380,6 +1431,7 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
         equipmentBaseStat.value = sections.equipmentBaseStat;
         shopConditions.value = sections.shopConditions;
         enemyOverrideFloors.value = sections.enemyOverrideFloors;
+        mapVersionLabels.value = sections.mapVersionLabels;
         // 效果种类名 / 参数名盖在字典的 effect_kind 之上
         if (sections.effectKinds) mergeEffectKinds(toKeyedRecord<EffectKind>(sections.effectKinds));
         recomputeDerived();
@@ -1581,6 +1633,7 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
                 'effectKindNames',
                 'shopConditions',
                 'enemyOverrideFloors',
+                'mapVersionLabels',
             ]),
         ]);
 
@@ -1597,6 +1650,7 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             effectKindRow,
             shopConditionsRow,
             enemyOverrideFloorsRow,
+            mapVersionLabelsRow,
         ] = metaRows;
 
         apply(database, {
@@ -1628,6 +1682,7 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
                 effectKinds: (effectKindRow?.value as EffectKindMap) ?? null,
                 shopConditions: (shopConditionsRow?.value as Record<string, string>) ?? {},
                 enemyOverrideFloors: (enemyOverrideFloorsRow?.value as Record<string, string>) ?? {},
+                mapVersionLabels: (mapVersionLabelsRow?.value as Record<string, string>) ?? {},
             },
         });
     }
@@ -1743,6 +1798,9 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             enemyOverrideFloors: extra.enemyOverrideFloor
                 ? sections.enemyOverrideFloors
                 : extraSections.enemyOverrideFloors,
+            mapVersionLabels: extra.mapVersionLabel
+                ? sections.mapVersionLabels
+                : extraSections.mapVersionLabels,
         };
 
         let nextVersion = extraVersion;
@@ -1806,6 +1864,8 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
         shopConditions,
         /** 强化布怪楼层 ID 到层名（`Api/GetV2Extra.enemyOverrideFloor`） */
         enemyOverrideFloors,
+        /** 地图版本 ID 到标注文案（`Api/GetV2Extra.mapVersionLabel`） */
+        mapVersionLabels,
         version,
         status,
         error,

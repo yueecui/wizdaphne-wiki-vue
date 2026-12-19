@@ -804,6 +804,7 @@ export const useDataV2Store = defineStore('data-v2', () => {
      */
     const mapFloors = computed<RawMapFloor[]>(() => wiki.mapFloors);
     const mapCategories = computed<MapCategory[]>(() => wiki.mapCategories);
+    const mapVersionLabels = computed<Record<string, string>>(() => wiki.mapVersionLabels);
     const enemyPools = computed<RawEnemyPool[]>(() => wiki.enemyPools);
     const mapFloorById = computed(() => new Map(mapFloors.value.map((floor) => [floor.id, floor])));
     const enemyPoolById = computed(() => new Map(enemyPools.value.map((pool) => [pool.id, pool])));
@@ -818,6 +819,159 @@ export const useDataV2Store = defineStore('data-v2', () => {
         for (const list of out.values()) list.sort((a, b) => a.id - b.id);
         return out;
     });
+
+    /** condition_id -> 命中它的版本 ID，避免每次按版本扫描全部编队 */
+    const conditionVersionIndex = computed(() => {
+        const index = new Map<number, Set<string>>();
+        for (const category of mapCategories.value) {
+            for (const version of category.versions ?? []) {
+                for (const conditionId of version.condition_ids ?? []) {
+                    let versions = index.get(conditionId);
+                    if (!versions) {
+                        versions = new Set();
+                        index.set(conditionId, versions);
+                    }
+                    versions.add(version.id);
+                }
+            }
+        }
+        return index;
+    });
+
+    /** 查地图版本对象：没给 map_id 时在所有地图里找（敌群可能跨多张地图） */
+    const mapVersionOf = (
+        mapId: number | null | undefined,
+        versionId: string | null | undefined,
+    ) => {
+        if (!versionId) return null;
+        const categories = mapId == null ? mapCategories.value : mapCategories.value.filter((item) => item.id === mapId);
+        for (const category of categories) {
+            const hit = (category.versions ?? []).find((item) => item.id === versionId);
+            if (hit) return hit;
+        }
+        return null;
+    };
+
+    /** 版本标注优先取人工表，查不到再退回解包数据推导出的名字 */
+    const mapVersionLabelOf = (mapId: number | null | undefined, versionId: string | null | undefined) => {
+        if (!versionId) return '';
+        const mapped = mapVersionLabels.value[versionId];
+        if (mapped) return mapped;
+        return mapVersionOf(mapId, versionId)?.label ?? versionId;
+    };
+
+    /** 版本选择是否命中某条编队：同时认 version_id 与版本上标注的 condition_ids */
+    const matchesMapVersion = (
+        mapId: number | null | undefined,
+        versionId: string | null | undefined,
+        row: RawMapFormation,
+    ) => {
+        if (!versionId) return true;
+        if (row.version_id === versionId) return true;
+        if (versionId === 'default') {
+            return row.version_id == null || row.version_id === 'default' || !row.condition_id;
+        }
+        const conditions = new Set(mapVersionOf(mapId, versionId)?.condition_ids ?? []);
+        if (row.condition_id && conditions.has(row.condition_id)) return true;
+        const condMatch = /^cond_(\d+)$/.exec(versionId);
+        return !!condMatch && row.condition_id === Number(condMatch[1]);
+    };
+
+    /** 一个敌群实际有数据的版本集合：自身 version_ids + 编队行命中的版本 */
+    const computePoolVersionIds = (pool: RawEnemyPool) => {
+        const ids = new Set(pool.version_ids ?? []);
+        const index = conditionVersionIndex.value;
+        for (const row of pool.formations ?? []) {
+            if (row.version_id) ids.add(row.version_id);
+            if (row.condition_id) {
+                for (const versionId of index.get(row.condition_id) ?? []) ids.add(versionId);
+            }
+        }
+        return ids;
+    };
+
+    /** 缓存每个敌群的版本集合，避免列表每次点击都重扫全部编队 */
+    const poolVersionIdsById = computed(() => {
+        const out = new Map<number, Set<string>>();
+        for (const pool of enemyPools.value) out.set(pool.id, computePoolVersionIds(pool));
+        return out;
+    });
+
+    const poolVersionIds = (pool: RawEnemyPool) =>
+        [...(poolVersionIdsById.value.get(pool.id) ?? computePoolVersionIds(pool))];
+
+    /** 地图 / 楼层 -> 有敌群数据的版本集合，预先按关联层聚合 */
+    const poolVersionIdsByMap = computed(() => {
+        const out = new Map<number, Set<string>>();
+        for (const pool of enemyPools.value) {
+            const ids = poolVersionIdsById.value.get(pool.id);
+            if (!ids?.size) continue;
+            for (const floor of pool.floors ?? []) {
+                const mapId = mapFloorById.value.get(floor.id)?.map_id;
+                if (mapId == null) continue;
+                let target = out.get(mapId);
+                if (!target) {
+                    target = new Set();
+                    out.set(mapId, target);
+                }
+                for (const versionId of ids) target.add(versionId);
+            }
+        }
+        return out;
+    });
+
+    const poolVersionIdsByFloor = computed(() => {
+        const out = new Map<number, Set<string>>();
+        for (const pool of enemyPools.value) {
+            const ids = poolVersionIdsById.value.get(pool.id);
+            if (!ids?.size) continue;
+            for (const floor of pool.floors ?? []) {
+                let target = out.get(floor.id);
+                if (!target) {
+                    target = new Set();
+                    out.set(floor.id, target);
+                }
+                for (const versionId of ids) target.add(versionId);
+            }
+        }
+        return out;
+    });
+
+    const poolVersionHasData = (pool: RawEnemyPool, versionId: string | null | undefined) => {
+        if (!versionId) return (pool.formations ?? []).length > 0;
+        return poolVersionIdsById.value.get(pool.id)?.has(versionId) ?? false;
+    };
+
+    const mapVersionHasPool = (mapId: number | null | undefined, versionId: string | null | undefined) => {
+        if (mapId == null || !versionId) return false;
+        return poolVersionIdsByMap.value.get(mapId)?.has(versionId) ?? false;
+    };
+
+    const floorVersionHasPool = (floorId: number | null | undefined, versionId: string | null | undefined) => {
+        if (floorId == null || !versionId) return false;
+        return poolVersionIdsByFloor.value.get(floorId)?.has(versionId) ?? false;
+    };
+
+    /** 一层可选的版本：本层编队 + 关联敌群编队里命中的版本都算 */
+    const floorVersionIds = (floorId: number | null | undefined) => {
+        if (floorId == null) return [];
+        const floor = mapFloorById.value.get(floorId);
+        const ids = new Set(floor?.version_ids ?? []);
+        const rows = [
+            ...(floor?.formations ?? []),
+            ...enemyPools.value
+                .filter((pool) => (pool.floors ?? []).some((item) => item.id === floorId))
+                .flatMap((pool) => pool.formations ?? []),
+        ];
+        const index = conditionVersionIndex.value;
+        for (const row of rows) {
+            if (row.version_id) ids.add(row.version_id);
+            if (row.condition_id) {
+                for (const versionId of index.get(row.condition_id) ?? []) ids.add(versionId);
+            }
+        }
+        return [...ids];
+    };
     /** 层里出现过的敌人（去重后按等级下限排序） */
     const floorEnemyRefs = (floorId: number, notorious = false) => {
         const floor = mapFloorById.value.get(floorId);
@@ -1028,6 +1182,16 @@ export const useDataV2Store = defineStore('data-v2', () => {
         mapFloors,
         /** 地图分类标签（DungeonSelect） */
         mapCategories,
+        /** 地图版本 ID -> 人工标注文案 */
+        mapVersionLabels,
+        mapVersionOf,
+        mapVersionLabelOf,
+        matchesMapVersion,
+        poolVersionIds,
+        poolVersionHasData,
+        mapVersionHasPool,
+        floorVersionHasPool,
+        floorVersionIds,
         /** 敌群：一条 = 一个敌群 */
         enemyPools,
         mapFloorById,

@@ -1,6 +1,14 @@
 <template>
     <div class="flex flex-col gap-3">
         <div class="flex flex-wrap items-center gap-2">
+            <NSelect
+                v-model:value="versionId"
+                :options="versionOptions"
+                clearable
+                filterable
+                placeholder="地图版本"
+                class="w-56!"
+            />
             <NInput
                 v-model:value="keyword"
                 clearable
@@ -84,13 +92,13 @@
             <NPagination v-model:page="page" :page-count="pageCount" />
         </div>
 
-        <EnemyPoolModal v-model:show="modal" :pool-id="currentId" />
+        <EnemyPoolModal v-model:show="modal" :pool-id="currentId" :version-id="versionId" />
         <EnemyModal v-model:show="enemyModal" :enemy-id="enemyId" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { NButton, NInput, NPagination, NTag } from 'naive-ui';
+import { NButton, NInput, NPagination, NSelect, NTag } from 'naive-ui';
 import { computed, ref, watch } from 'vue';
 import EnemyModal from './EnemyModal.vue';
 import EnemyPoolModal from './EnemyPoolModal.vue';
@@ -107,6 +115,7 @@ const PREVIEW_LIMIT = 10;
 const store = useDataV2Store();
 
 const keyword = usePersistentRef('pool.keyword', '');
+const versionId = usePersistentRef<string | null>('pool.versionId', null);
 const page = ref(1);
 
 const modal = ref(false);
@@ -127,9 +136,25 @@ const openEnemy = (id: number) => {
     enemyModal.value = true;
 };
 
+const availableVersionIds = computed(
+    () => new Set(store.enemyPools.flatMap((pool) => store.poolVersionIds(pool))),
+);
+
+const versionOptions = computed(() => {
+    const seen = new Map<string, string>();
+    for (const category of store.mapCategories) {
+        for (const version of category.versions ?? []) {
+            if (!availableVersionIds.value.has(version.id)) continue;
+            seen.set(version.id, store.mapVersionLabelOf(category.id, version.id));
+        }
+    }
+    return [...seen.entries()].map(([value, label]) => ({ value, label }));
+});
+
 const filtered = computed(() => {
     const kw = keyword.value.trim().toLowerCase();
     return store.enemyPools.filter((pool) => {
+        if (versionId.value != null && !store.poolVersionIds(pool).includes(versionId.value)) return false;
         if (!kw) return true;
         if (String(pool.id).includes(kw)) return true;
         if (pool.notorious_label?.toLowerCase().includes(kw)) return true;
@@ -146,6 +171,9 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / P
 watch(filtered, () => {
     page.value = 1;
 });
+watch(versionOptions, (options) => {
+    if (versionId.value && !options.some((option) => option.value === versionId.value)) versionId.value = null;
+});
 
 /** 只显示能确定的层；同一地图的多个层合并，避免长串重复地图名 */
 const floorText = (pool: RawEnemyPool) => {
@@ -161,14 +189,55 @@ const floorText = (pool: RawEnemyPool) => {
         .join('；');
 };
 
-/** 敌人预览：普通怪 + 强敌合并展示，不再单独标强敌 */
-const previewEnemies = (pool: RawEnemyPool): RawMapEnemyRef[] =>
-    [...pool.normal_enemies, ...pool.notorious_enemies].slice(0, PREVIEW_LIMIT);
+/** 敌人预览：优先取当前版本明细，旧缓存 / 条件版本没有 variants 时按 formation 现算 */
+const activeVariant = (pool: RawEnemyPool) =>
+    versionId.value ? (pool.variants ?? []).find((item) => item.version_id === versionId.value) ?? null : null;
 
-const restCount = (pool: RawEnemyPool) =>
-    Math.max(0, pool.normal_enemies.length + pool.notorious_enemies.length - PREVIEW_LIMIT);
+const matchesRowVersion = (pool: RawEnemyPool, row: RawEnemyPool['formations'][number]) => {
+    const version = versionId.value;
+    if (!version) return true;
+    return pool.floors.some((floor) =>
+        store.matchesMapVersion(store.mapFloorById.get(floor.id)?.map_id ?? null, version, row),
+    );
+};
+
+const versionRefs = (pool: RawEnemyPool) => {
+    const variant = activeVariant(pool);
+    if (variant) return { normal: variant.normal_enemies, notorious: variant.notorious_enemies };
+
+    const normal = new Map<number, RawMapEnemyRef>();
+    const notorious = new Map<number, RawMapEnemyRef>();
+    const add = (bucket: Map<number, RawMapEnemyRef>, id: number, lo: number, hi: number) => {
+        const current = bucket.get(id);
+        if (current) {
+            current.lv_min = Math.min(current.lv_min, lo);
+            current.lv_max = Math.max(current.lv_max, hi);
+            current.rows += 1;
+            return;
+        }
+        bucket.set(id, { enemy_id: id, lv_min: lo, lv_max: hi, rows: 1 });
+    };
+    for (const row of pool.formations ?? []) {
+        if (!matchesRowVersion(pool, row)) continue;
+        for (const member of row.members) {
+            add(member.notorious ? notorious : normal, member.enemy_id, member.lv_min, member.lv_max);
+        }
+    }
+    return { normal: [...normal.values()], notorious: [...notorious.values()] };
+};
+
+const previewEnemies = (pool: RawEnemyPool): RawMapEnemyRef[] => {
+    const refs = versionRefs(pool);
+    return [...refs.normal, ...refs.notorious].slice(0, PREVIEW_LIMIT);
+};
+
+const restCount = (pool: RawEnemyPool) => {
+    const refs = versionRefs(pool);
+    return Math.max(0, refs.normal.length + refs.notorious.length - PREVIEW_LIMIT);
+};
 
 const resetFilter = () => {
+    versionId.value = null;
     keyword.value = '';
 };
 </script>

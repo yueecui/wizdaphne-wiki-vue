@@ -62,6 +62,7 @@
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only achievement    # 只更新成就 tabx
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only shop-condition # 只补商店出现条件 tabx
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only enemy-override-floor # 只补强化布怪楼层映射 tabx
+ *   yarn "[UPDATE 3] 上传到 wiki" -- --only map-version-label     # 只补地图版本标注 tabx
  *   yarn "[UPDATE 3] 上传到 wiki" -- --only skill --limit 100  # 试传前 100 条
  *   yarn "[UPDATE 3] 上传到 wiki" -- --dry-run             # 只本地预览，不登录不写 wiki
  *   yarn "[UPDATE 3] 上传到 wiki" -- --concurrency 20      # 并发数（默认 10）
@@ -114,6 +115,26 @@ const ENEMY_OVERRIDE_FLOOR_SCHEMA = {
         fields: [
             { name: 'id', type: 'number', title: { en: 'id', zh: '层ID' } },
             { name: 'name', type: 'string', title: { en: 'name', zh: '层名' } },
+        ],
+    },
+};
+/** 地图版本标注表（Data:MapVersionLabel.tabx）：按 EffectKind 方式追补新版本 ID */
+const MAP_VERSION_LABEL_TITLE = 'Data:MapVersionLabel.tabx';
+const MAP_VERSION_LABEL_LOCAL = path.join(
+    ROOT,
+    'local_scripts',
+    'work',
+    'wiki',
+    'Data_MapVersionLabelLocal.tabx.json',
+);
+const MAP_VERSION_LABEL_SCHEMA = {
+    description: {
+        zh: '地图版本 ID 到标注文案的映射；已有行由人工维护，脚本只追加新版本 ID。',
+    },
+    schema: {
+        fields: [
+            { name: 'id', type: 'string', title: { en: 'id', zh: '版本ID' } },
+            { name: 'name', type: 'string', title: { en: 'name', zh: '标注' } },
         ],
     },
 };
@@ -954,6 +975,106 @@ export async function syncEnemyOverrideFloor(
     return { added: addedIds.length, total, created };
 }
 
+/**
+ * 把本地新出现的地图版本 ID 追加到 ``Data:MapVersionLabel.tabx``。
+ *
+ * 线上已有行的标注文案一律保留，只补本地表里还没有的版本 ID；页面不存在时按
+ * 本地源整表新建。本地源由 ``build_map.py`` 生成在
+ * ``local_scripts/work/wiki/Data_MapVersionLabelLocal.tabx.json``。
+ */
+export async function syncMapVersionLabel(
+    bot: HuijiWiki,
+    options: { dryRun?: boolean } = {},
+): Promise<{ added: number; total: number; created: boolean }> {
+    if (!existsSync(MAP_VERSION_LABEL_LOCAL)) {
+        console.log(`  ${MAP_VERSION_LABEL_TITLE}: 本地缺少 ${MAP_VERSION_LABEL_LOCAL}，跳过`);
+        return { added: 0, total: 0, created: false };
+    }
+
+    const local = await readJson<{ schema?: TabxPage['schema']; data?: unknown[][] }>(MAP_VERSION_LABEL_LOCAL);
+    const localRows: unknown[][] = [];
+    for (const row of local.data ?? []) {
+        const id = String(row?.[0] ?? '').trim();
+        if (!id) continue;
+        localRows.push([id, row?.[1] ?? null]);
+    }
+    if (localRows.length === 0) {
+        console.log(`  ${MAP_VERSION_LABEL_TITLE}: 本地表为空，跳过`);
+        return { added: 0, total: 0, created: false };
+    }
+
+    const page = await bot.getPageRawTextByTitle(MAP_VERSION_LABEL_TITLE);
+    let tabx: TabxPage;
+    let created = false;
+    let addedIds: string[] = [];
+
+    if (!page?.content?.trim()) {
+        tabx = {
+            description: MAP_VERSION_LABEL_SCHEMA.description,
+            schema: local.schema ?? MAP_VERSION_LABEL_SCHEMA.schema,
+            data: localRows,
+        } as TabxPage;
+        created = true;
+        addedIds = localRows.map((row) => String(row[0]));
+        console.log(`  ${MAP_VERSION_LABEL_TITLE}: 页面不存在，新建 ${localRows.length} 行`);
+    } else {
+        try {
+            tabx = JSON.parse(page.content) as TabxPage;
+        } catch {
+            throw new Error(`${MAP_VERSION_LABEL_TITLE} 不是合法 JSON，已跳过（不覆盖手工数据）`);
+        }
+        if (!Array.isArray(tabx.data) || !Array.isArray(tabx.schema?.fields)) {
+            throw new Error(`${MAP_VERSION_LABEL_TITLE} 缺少 schema.fields / data，已跳过`);
+        }
+        const fields = tabx.schema.fields.map((field) => field.name);
+        const idIndex = fields.indexOf('id');
+        const nameIndex = fields.indexOf('name');
+        if (idIndex < 0 || nameIndex < 0) {
+            throw new Error(`${MAP_VERSION_LABEL_TITLE} 的 schema 缺少 id / name 字段`);
+        }
+
+        const known = new Set<string>();
+        for (const row of tabx.data) {
+            const id = String(row[idIndex] ?? '').trim();
+            if (id) known.add(id);
+        }
+        for (const row of localRows) {
+            const id = String(row[0]);
+            if (known.has(id)) continue;
+            const values = fields.map((field) => {
+                if (field === 'id') return id;
+                if (field === 'name') return row[1];
+                return null;
+            });
+            tabx.data.push(values);
+            known.add(id);
+            addedIds.push(id);
+        }
+
+        if (addedIds.length === 0) {
+            console.log(
+                `  ${MAP_VERSION_LABEL_TITLE}: 没有新版本（现有 ${tabx.data.length} 行）`,
+            );
+            return { added: 0, total: tabx.data.length, created: false };
+        }
+        console.log(
+            `  ${MAP_VERSION_LABEL_TITLE}: 追加 ${addedIds.length} 个版本 -> ${tabx.data.length} 行` +
+                `（${addedIds.join(', ')}）`,
+        );
+    }
+
+    const total = tabx.data.length;
+    if (options.dryRun) return { added: addedIds.length, total, created };
+
+    const res = await bot.editPage(
+        MAP_VERSION_LABEL_TITLE,
+        JSON.stringify(tabx, null, 4),
+        { summary: created ? `新建地图版本标注表（${total} 行）` : `追加 ${addedIds.length} 个地图版本` },
+    );
+    if (res.error) throw new Error(res.error.info ?? JSON.stringify(res.error));
+    return { added: addedIds.length, total, created };
+}
+
 // ==================== 效果种类名表：Data:EffectKind.json ====================
 
 /** 解包 `effect_kinds.json` 里单个效果种类的形状（只取需要的两个字段） */
@@ -1098,7 +1219,7 @@ const parseArgs = () => {
     };
 
     const only = valueOf('--only');
-    const extraOnly = ['achievement', 'shop-condition', 'enemy-override-floor'];
+    const extraOnly = ['achievement', 'shop-condition', 'enemy-override-floor', 'map-version-label'];
     if (only && !(only in KINDS) && !extraOnly.includes(only)) {
         throw new Error(`--only 需要以下之一: ${[...Object.keys(KINDS), ...extraOnly].join(', ')}`);
     }
@@ -1132,6 +1253,8 @@ const parseArgs = () => {
         enemyOverrideFloor: only
             ? only === 'enemy' || only === 'enemy-override-floor'
             : kinds.includes('enemy'),
+        // 地图跑完顺带补版本标注表；单独跑时用 --only map-version-label
+        mapVersionLabel: only ? only === 'map' || only === 'map-version-label' : kinds.includes('map'),
     };
 };
 
@@ -1169,6 +1292,7 @@ async function main(): Promise<void> {
         achievement,
         shopCondition,
         enemyOverrideFloor,
+        mapVersionLabel,
     } = parseArgs();
 
     if (!WIKI_PREFIX || !WIKI_AUTHKEY) {
@@ -1269,6 +1393,19 @@ async function main(): Promise<void> {
             failedTotal++;
             console.error(
                 `  × ${ENEMY_OVERRIDE_FLOOR_TITLE} 同步失败: ${err instanceof Error ? err.message : err}`,
+            );
+        }
+    }
+
+    // 地图版本标注表：按 EffectKind 方式补本地新出现的版本 ID，线上已有文案不动
+    if (mapVersionLabel) {
+        console.log(`\n===== map-version-label (${MAP_VERSION_LABEL_TITLE}) =====`);
+        try {
+            await syncMapVersionLabel(bot, { dryRun });
+        } catch (err) {
+            failedTotal++;
+            console.error(
+                `  × ${MAP_VERSION_LABEL_TITLE} 同步失败: ${err instanceof Error ? err.message : err}`,
             );
         }
     }

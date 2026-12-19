@@ -71,6 +71,7 @@ from common import (  # noqa: E402
     character_extra,
     character_rates,
     enemy_override_floor_extra,
+    map_version_label_extra,
     read_config_json,
     read_wiki_tabx,
     relic_extra,
@@ -814,6 +815,8 @@ MAP_FORMATION = [
     ("trap_id", "t", "num"),
     ("rare_trap_id", "rt", "num"),
     ("condition_id", "c", "num"),
+    ("version_id", "v", "str"),
+    ("version_label", "vl", "str"),
     ("respawn_kind", "rk", "num"),
     ("symbol_id", "si", "num"),
     ("symbol_kind", "sk", "num"),
@@ -822,6 +825,26 @@ MAP_FORMATION = [
     ("covert", "cv", "num"),
     ("win_condition", "wc", "num"),
     ("members", "m", "objArr", MAP_MEMBER),
+]
+
+MAP_VERSION = [
+    ("id", "i", "str"),
+    ("label", "l", "str"),
+    ("kind", "k", "str"),
+    ("schedule_id", "sid", "num"),
+    ("event_id", "ei", "num"),
+    ("is_permanent", "ip", "bool"),
+    ("mission_group_id", "mg", "num"),
+    ("floor_ids", "fi", "numArr"),
+    ("condition_ids", "ci", "numArr"),
+]
+
+FLOOR_VARIANT = [
+    ("version_id", "v", "str"),
+    ("version_label", "vl", "str"),
+    ("normal_enemies", "ne", "objArr", MAP_ENEMY),
+    ("notorious_enemies", "sn", "objArr", MAP_ENEMY),
+    ("formation_ids", "fi", "numArr"),
 ]
 
 MAP = [
@@ -835,6 +858,8 @@ MAP = [
     ("floor_attribute", "fa", "num"),
     ("enemy_placement", "ep", "numArr"),
     ("bgm", "bg", "str"),
+    ("version_ids", "vs", "strArr"),
+    ("variants", "va", "objArr", FLOOR_VARIANT),
     ("normal_enemies", "ne", "objArr", MAP_ENEMY),
     ("notorious_enemies", "sn", "objArr", MAP_ENEMY),
     ("formations", "f", "objArr", MAP_FORMATION),
@@ -846,11 +871,25 @@ POOL_FLOOR = [
     ("map_name", "mn", "str"),
 ]
 
+POOL_VARIANT = [
+    ("version_id", "v", "str"),
+    ("version_label", "vl", "str"),
+    ("row_count", "rc", "num"),
+    ("lv_ranges", "lr", "numArrArr"),
+    ("normal_enemies", "ne", "objArr", MAP_ENEMY),
+    ("notorious_enemies", "sn", "objArr", MAP_ENEMY),
+    ("notorious", "nt", "bool"),
+    ("notorious_label", "nl", "str"),
+    ("formations", "f", "objArr", MAP_FORMATION),
+]
+
 ENEMY_POOL = [
     ("id", "i", "num"),
     ("category", "ct", "str"),
     ("notorious", "nt", "bool"),
     ("notorious_label", "nl", "str"),
+    ("version_ids", "vs", "strArr"),
+    ("variants", "va", "objArr", POOL_VARIANT),
     ("row_count", "rc", "num"),
     ("lv_ranges", "lr", "numArrArr"),
     ("normal_enemies", "ne", "objArr", MAP_ENEMY),
@@ -1162,6 +1201,8 @@ def main(argv: list[str]) -> int:
         "shopCondition": shop_condition_extra(),
         # 强化布怪楼层 ID -> 层名（线上 Data:EnemyOverrideFloor.tabx，update2 抓本地快照）
         "enemyOverrideFloor": enemy_override_floor_extra(),
+        # 地图版本 ID -> 标注文案（线上 Data:MapVersionLabel.tabx，人工维护）
+        "mapVersionLabel": map_version_label_extra(),
     }
     extra_version = int(
         hashlib.md5(json.dumps(extra_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:8],

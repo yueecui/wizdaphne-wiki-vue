@@ -9,6 +9,13 @@
                 placeholder="地图分类"
                 class="w-56!"
             />
+            <NSelect
+                v-model:value="versionId"
+                :options="versionOptions"
+                clearable
+                placeholder="地图版本"
+                class="w-56!"
+            />
             <NInput v-model:value="keyword" clearable placeholder="搜索层名 / 地图名 / 层 ID" class="w-64!" />
             <NCheckbox v-model:checked="enemyOnly">只看有敌人的层</NCheckbox>
             <NButton size="small" type="error" @click="resetFilter">重置</NButton>
@@ -40,6 +47,17 @@
                                 <div class="text-xs opacity-60">
                                     {{ floor.map_name ? `${floor.map_name} · ` : '' }}ID {{ floor.id }}
                                 </div>
+                                <div v-if="versionIds(floor).length" class="flex flex-wrap gap-1 mt-1">
+                                    <NTag
+                                        v-for="id in versionIds(floor)"
+                                        :key="id"
+                                        size="tiny"
+                                        :bordered="false"
+                                        :type="versionId === id ? 'success' : 'default'"
+                                    >
+                                        {{ versionLabel(floor, id) }}
+                                    </NTag>
+                                </div>
                             </td>
                             <td>{{ floor.normal_enemies.length }} 种</td>
                         </tr>
@@ -50,7 +68,7 @@
             <NPagination v-model:page="page" :page-count="pageCount" />
         </div>
 
-        <MapFloorModal v-model:show="modal" :floor-id="currentId" />
+        <MapFloorModal v-model:show="modal" :floor-id="currentId" :version-id="versionId" />
 
         <CopyTemplateMenu
             :show="menu.show"
@@ -63,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { NButton, NCheckbox, NInput, NPagination, NSelect } from 'naive-ui';
+import { NButton, NCheckbox, NInput, NPagination, NSelect, NTag } from 'naive-ui';
 import { computed, ref, watch } from 'vue';
 import type { RawMapFloor } from '../../stores/wikiData';
 import CopyTemplateMenu from './CopyTemplateMenu.vue';
@@ -79,6 +97,7 @@ const PAGE_SIZE = 20;
 const store = useDataV2Store();
 
 const mapId = usePersistentRef<number | null>('map.mapId', null);
+const versionId = usePersistentRef<string | null>('map.versionId', null);
 const keyword = usePersistentRef('map.keyword', '');
 const enemyOnly = usePersistentRef('map.enemyOnly', false);
 
@@ -104,12 +123,27 @@ const mapOptions = computed(() =>
     })),
 );
 
+const versionOptions = computed(() => {
+    const category = store.mapCategories.find((item) => item.id === mapId.value);
+    return (category?.versions ?? [])
+        .filter((item) => store.mapVersionHasPool(mapId.value, item.id))
+        .map((item) => ({
+            value: item.id,
+            label: store.mapVersionLabelOf(mapId.value, item.id),
+        }));
+});
+
+const versionIds = (floor: RawMapFloor) =>
+    store.floorVersionIds(floor.id).filter((id) => store.floorVersionHasPool(floor.id, id));
+const versionLabel = (floor: RawMapFloor, id: string) => store.mapVersionLabelOf(floor.map_id, id);
+
 const filtered = computed(() => {
     const kw = keyword.value.trim().toLowerCase();
     const asId = /^\d+$/.test(kw);
     return store.mapFloors.filter((floor) => {
         if (enemyOnly.value && floor.normal_enemies.length + floor.notorious_enemies.length === 0) return false;
         if (mapId.value != null && floor.map_id !== mapId.value) return false;
+        if (versionId.value != null && !versionIds(floor).includes(versionId.value)) return false;
         if (!kw) return true;
         if (asId) return String(floor.id).includes(kw);
         return [floor.name, floor.map_name].filter(Boolean).some((value) => String(value).toLowerCase().includes(kw));
@@ -125,9 +159,16 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / P
 watch(filtered, () => {
     page.value = 1;
 });
+watch(mapId, () => {
+    versionId.value = null;
+});
+watch(versionOptions, (options) => {
+    if (versionId.value && !options.some((option) => option.value === versionId.value)) versionId.value = null;
+});
 
 const resetFilter = () => {
     mapId.value = null;
+    versionId.value = null;
     keyword.value = '';
     enemyOnly.value = false;
 };

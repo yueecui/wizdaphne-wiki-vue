@@ -9,16 +9,12 @@
                                 <div class="text-2xl md:text-3xl text-light font-bold break-words">
                                     敌群 {{ poolId ?? '—' }}
                                 </div>
-                                <div v-if="pool" class="text-sm text-gray-400">
+                                <div class="text-sm text-gray-400">ID {{ poolId ?? '—' }}</div>
+                                <div v-if="pool" class="text-sm text-gray-400 mt-2">
                                     <div class="flex flex-wrap items-center gap-2">
                                         <span>{{ pool.category || '常规编队' }}</span>
-                                        <NTag
-                                            v-if="pool.notorious"
-                                            size="tiny"
-                                            type="error"
-                                            :bordered="false"
-                                        >
-                                            {{ pool.notorious_label || '恶名昭彰的魔物' }}
+                                        <NTag v-if="hasNotorious" size="tiny" type="error" :bordered="false">
+                                            {{ activeVariant?.notorious_label || pool.notorious_label || '恶名昭彰的魔物' }}
                                         </NTag>
                                     </div>
                                     <template v-if="pool.floors.length">
@@ -33,6 +29,18 @@
                                         </template>
                                     </template>
                                     <template v-else>无关联地图</template>
+                                    <div class="mt-2 flex items-center gap-2">
+                                        <span class="text-xs opacity-60">版本</span>
+                                        <NSelect
+                                            v-model:value="localVersionId"
+                                            :options="versionOptions"
+                                            clearable
+                                            filterable
+                                            size="small"
+                                            placeholder="地图版本"
+                                            class="w-56!"
+                                        />
+                                    </div>
                                 </div>
                             </div>
                             <div class="flex items-center gap-3 shrink-0">
@@ -45,7 +53,7 @@
                         <NEmpty v-if="!pool" description="未选择敌群" />
                         <div v-else class="flex flex-col text-sm">
                             <NTabs v-model:value="activeTab" type="card" size="small">
-                                <NTabPane name="enemies" :tab="`敌人（${rows.length + pool.notorious_enemies.length}）`">
+                                <NTabPane name="enemies" :tab="`敌人（${rows.length + notoriousRefs.length}）`">
                                     <div class="flex flex-col gap-4">
                                         <div class="flex flex-col gap-2">
                                             <table v-if="rows.length" class="wikitable w-full m-0! text-center">
@@ -109,16 +117,16 @@
                                             <div v-else class="text-xs opacity-60">无</div>
                                         </div>
 
-                                        <div v-if="pool.notorious_enemies.length" class="flex flex-col gap-2">
+                                        <div v-if="notoriousRefs.length" class="flex flex-col gap-2">
                                             <div class="flex items-center gap-2">
                                                 <span class="text-light font-bold">
-                                                    {{ pool.notorious ? '恶名昭彰的魔物（NM）' : '强敌' }}
+                                                    {{ hasNotorious ? '恶名昭彰的魔物（NM）' : '强敌' }}
                                                 </span>
-                                                <span class="text-xs opacity-60">{{ pool.notorious_enemies.length }} 种</span>
+                                                <span class="text-xs opacity-60">{{ notoriousRefs.length }} 种</span>
                                             </div>
                                             <div class="flex flex-wrap gap-1">
                                                 <NTag
-                                                    v-for="enemy in pool.notorious_enemies"
+                                                    v-for="enemy in notoriousRefs"
                                                     :key="enemy.enemy_id"
                                                     size="small"
                                                     type="error"
@@ -133,9 +141,9 @@
                                     </div>
                                 </NTabPane>
 
-                                <NTabPane name="formations" :tab="`敌群（${pool.formations.length}）`">
+                                <NTabPane name="formations" :tab="`敌群（${formations.length}）`">
                                     <div class="flex flex-col gap-2">
-                                        <MapFormationTable :formations="pool.formations" />
+                                        <MapFormationTable :formations="formations" />
                                     </div>
                                 </NTabPane>
                             </NTabs>
@@ -146,16 +154,16 @@
         </NModal>
 
         <EnemyModal v-model:show="enemyModal" :enemy-id="enemyId" :enemy-variant-id="enemyVariantId" />
-        <MapFloorModal v-model:show="floorModal" :floor-id="floorId" />
+        <MapFloorModal v-model:show="floorModal" :floor-id="floorId" :version-id="localVersionId" />
         <SkillModal v-model:show="skillModal" :identification="skillIdentification" />
     </ThemeConfigProvider>
 </template>
 
 <script setup lang="ts">
-import { NButton, NEmpty, NModal, NTabPane, NTabs, NTag } from 'naive-ui';
-import { computed, ref } from 'vue';
+import { NButton, NEmpty, NModal, NSelect, NTabPane, NTabs, NTag } from 'naive-ui';
+import { computed, ref, watch } from 'vue';
 import ThemeConfigProvider from '../../layout/ThemeConfigProvider.vue';
-import type { RawMapEnemyRef } from '../../stores/wikiData';
+import type { RawMapEnemyRef, RawMapFormation } from '../../stores/wikiData';
 import EnemyModal from './EnemyModal.vue';
 import MapFloorModal from './MapFloorModal.vue';
 import MapFormationTable from './MapFormationTable.vue';
@@ -165,12 +173,100 @@ import type { RelicDoc } from './relicTypes';
 
 defineOptions({ name: '敌群详情Modal' });
 
-const props = defineProps<{ show: boolean; poolId: number | null }>();
+const props = defineProps<{ show: boolean; poolId: number | null; versionId?: string | null }>();
 const emit = defineEmits<{ 'update:show': [value: boolean] }>();
 
 const store = useDataV2Store();
 
+/** 弹窗内版本独立：打开时取一次页面筛选值，之后切换不回写页面 */
+const localVersionId = ref<string | null>(props.versionId ?? null);
+watch(
+    () => [props.show, props.poolId] as const,
+    ([show]) => {
+        if (show) localVersionId.value = props.versionId ?? null;
+    },
+    { immediate: true },
+);
+
 const pool = computed(() => (props.poolId == null ? null : (store.enemyPoolById.get(props.poolId) ?? null)));
+const activeVariant = computed(() =>
+    localVersionId.value
+        ? (pool.value?.variants ?? []).find((item) => item.version_id === localVersionId.value) ?? null
+        : null,
+);
+
+const poolMapIds = computed(() => {
+    const ids = new Set<number>();
+    for (const floor of pool.value?.floors ?? []) {
+        const mapId = store.mapFloorById.get(floor.id)?.map_id;
+        if (mapId != null) ids.add(mapId);
+    }
+    return [...ids];
+});
+
+const rowsOfVersion = (versionId: string | null) => {
+    if (!versionId) return pool.value?.formations ?? [];
+    return (pool.value?.formations ?? []).filter((row) =>
+        poolMapIds.value.some((mapId) => store.matchesMapVersion(mapId, versionId, row)),
+    );
+};
+
+/** 只列这个敌群真正有编队 / 敌人明细的版本，避免空版本显示合并敌人却没有编队 */
+const versionOptions = computed(() => {
+    const poolRow = pool.value;
+    if (!poolRow) return [];
+    const ids = new Set(store.poolVersionIds(poolRow));
+    if (localVersionId.value && store.poolVersionHasData(poolRow, localVersionId.value)) {
+        ids.add(localVersionId.value);
+    }
+    return [...ids].map((id) => ({ value: id, label: store.mapVersionLabelOf(poolMapIds.value[0] ?? null, id) }));
+});
+
+/** 版本选择同时认 version_id 与版本上标注的 condition_ids */
+const formations = computed(() => {
+    const rows = activeVariant.value?.formations?.length ? activeVariant.value.formations : pool.value?.formations ?? [];
+    if (!localVersionId.value) return rows;
+    return rowsOfVersion(localVersionId.value);
+});
+
+const refsFromFormations = computed(() => {
+    const normal = new Map<number, RawMapEnemyRef>();
+    const notorious = new Map<number, RawMapEnemyRef>();
+    const add = (bucket: Map<number, RawMapEnemyRef>, member: RawMapFormation['members'][number]) => {
+        const current = bucket.get(member.enemy_id);
+        if (current) {
+            current.lv_min = Math.min(current.lv_min, member.lv_min);
+            current.lv_max = Math.max(current.lv_max, member.lv_max);
+            current.rows += 1;
+            return;
+        }
+        bucket.set(member.enemy_id, {
+            enemy_id: member.enemy_id,
+            lv_min: member.lv_min,
+            lv_max: member.lv_max,
+            rows: 1,
+        });
+    };
+    for (const row of formations.value) {
+        for (const member of row.members) {
+            add(member.notorious ? notorious : normal, member);
+        }
+    }
+    return { normal: [...normal.values()], notorious: [...notorious.values()] };
+});
+const hasFormationData = computed(() => formations.value.length > 0);
+const normalRefs = computed(() => {
+    if (hasFormationData.value) return refsFromFormations.value.normal;
+    // 选了版本却没有编队时不再回退到合并列表，避免敌人与敌群信息不一致
+    return localVersionId.value ? activeVariant.value?.normal_enemies ?? [] : pool.value?.normal_enemies ?? [];
+});
+const notoriousRefs = computed(() => {
+    if (hasFormationData.value) return refsFromFormations.value.notorious;
+    return localVersionId.value ? activeVariant.value?.notorious_enemies ?? [] : pool.value?.notorious_enemies ?? [];
+});
+const hasNotorious = computed(
+    () => notoriousRefs.value.length > 0 || (activeVariant.value?.notorious ?? pool.value?.notorious ?? false),
+);
 
 /** 卡片页签：敌人 / 敌群（样式对齐敌人 modal） */
 const activeTab = ref('enemies');
@@ -178,7 +274,7 @@ const activeTab = ref('enemies');
 const rows = computed(() => {
     const poolRow = pool.value;
     if (!poolRow) return [];
-    return poolRow.normal_enemies.map((ref) => {
+    return normalRefs.value.map((ref) => {
         const hit = store.enemyVariantById.get(ref.enemy_id);
         const enemy = hit?.enemy;
         const no = enemy?.no ?? null;
@@ -193,7 +289,7 @@ const rows = computed(() => {
             attrs: (enemy?.attribute ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
             weaks: (enemy?.weak ?? []).map((item) => item.name).filter(Boolean).join(' / ') || '—',
             relic: no == null ? null : (store.relicByMonsterNo.get(no) ?? null),
-            front: store.inFrontRow(poolRow.formations, ref.enemy_id),
+            front: store.inFrontRow(formations.value, ref.enemy_id),
         };
     });
 });

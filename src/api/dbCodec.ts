@@ -744,6 +744,8 @@ const MAP_FORMATION: FieldSpec[] = [
     { long: 'trap_id', short: 't', kind: 'num' },
     { long: 'rare_trap_id', short: 'rt', kind: 'num' },
     { long: 'condition_id', short: 'c', kind: 'num' },
+    { long: 'version_id', short: 'v', kind: 'str' },
+    { long: 'version_label', short: 'vl', kind: 'str' },
     { long: 'respawn_kind', short: 'rk', kind: 'num' },
     { long: 'symbol_id', short: 'si', kind: 'num' },
     { long: 'symbol_kind', short: 'sk', kind: 'num' },
@@ -752,6 +754,15 @@ const MAP_FORMATION: FieldSpec[] = [
     { long: 'covert', short: 'cv', kind: 'num' },
     { long: 'win_condition', short: 'wc', kind: 'num' },
     { long: 'members', short: 'm', kind: 'objArr', fields: MAP_MEMBER },
+];
+
+/** 楼层在不同地图版本下的敌人差异 */
+const FLOOR_VARIANT: FieldSpec[] = [
+    { long: 'version_id', short: 'v', kind: 'str' },
+    { long: 'version_label', short: 'vl', kind: 'str' },
+    { long: 'normal_enemies', short: 'ne', kind: 'objArr', fields: MAP_ENEMY },
+    { long: 'notorious_enemies', short: 'sn', kind: 'objArr', fields: MAP_ENEMY },
+    { long: 'formation_ids', short: 'fi', kind: 'numArr' },
 ];
 
 /** 一条 = 一层（``DungeonFloor``）；分类标签在 ``Api/GetV2Map`` 顶层 ``maps`` */
@@ -766,6 +777,8 @@ export const MAP_FIELDS: FieldSpec[] = [
     { long: 'floor_attribute', short: 'fa', kind: 'num' },
     { long: 'enemy_placement', short: 'ep', kind: 'numArr' },
     { long: 'bgm', short: 'bg', kind: 'str' },
+    { long: 'version_ids', short: 'vs', kind: 'strArr' },
+    { long: 'variants', short: 'va', kind: 'objArr', fields: FLOOR_VARIANT },
     { long: 'normal_enemies', short: 'ne', kind: 'objArr', fields: MAP_ENEMY },
     { long: 'notorious_enemies', short: 'sn', kind: 'objArr', fields: MAP_ENEMY },
     { long: 'formations', short: 'f', kind: 'objArr', fields: MAP_FORMATION },
@@ -778,12 +791,27 @@ const POOL_FLOOR: FieldSpec[] = [
     { long: 'map_name', short: 'mn', kind: 'str' },
 ];
 
+/** 敌群在不同地图版本下的成员差异 */
+const POOL_VARIANT: FieldSpec[] = [
+    { long: 'version_id', short: 'v', kind: 'str' },
+    { long: 'version_label', short: 'vl', kind: 'str' },
+    { long: 'row_count', short: 'rc', kind: 'num' },
+    { long: 'lv_ranges', short: 'lr', kind: 'numArrArr' },
+    { long: 'normal_enemies', short: 'ne', kind: 'objArr', fields: MAP_ENEMY },
+    { long: 'notorious_enemies', short: 'sn', kind: 'objArr', fields: MAP_ENEMY },
+    { long: 'notorious', short: 'nt', kind: 'bool' },
+    { long: 'notorious_label', short: 'nl', kind: 'str' },
+    { long: 'formations', short: 'f', kind: 'objArr', fields: MAP_FORMATION },
+];
+
 /** 一条 = 一个敌群（敌群页；含能确定关联的层，NM 由专用调度表补齐层） */
 export const ENEMY_POOL_FIELDS: FieldSpec[] = [
     { long: 'id', short: 'i', kind: 'num' },
     { long: 'category', short: 'ct', kind: 'str' },
     { long: 'notorious', short: 'nt', kind: 'bool' },
     { long: 'notorious_label', short: 'nl', kind: 'str' },
+    { long: 'version_ids', short: 'vs', kind: 'strArr' },
+    { long: 'variants', short: 'va', kind: 'objArr', fields: POOL_VARIANT },
     { long: 'row_count', short: 'rc', kind: 'num' },
     { long: 'lv_ranges', short: 'lr', kind: 'numArrArr' },
     { long: 'normal_enemies', short: 'ne', kind: 'objArr', fields: MAP_ENEMY },

@@ -727,3 +727,29 @@ def enemy_override_floor_extra() -> dict[str, str]:
             continue
         out[str(int(floor_id))] = name
     return out
+
+
+#: 地图版本 ID -> 标注文案的人工映射（线上 ``Data:MapVersionLabel.tabx``）。
+#: 本地 build_map 只追补新版本 ID，线上已有文案由人工维护，不被本地覆盖。
+MAP_VERSION_LABEL_WIKI = os.path.join(WIKI_TABX_DIR, "Data_MapVersionLabel.tabx.json")
+
+
+def map_version_label_extra() -> dict[str, str]:
+    """``Data:MapVersionLabel.tabx`` 快照 -> ``{"event_1015": "活动版：…", …}``。
+
+    ID 是字符串（``event_xxx`` / ``permanent_xxx`` / ``cond_xxx`` / ``default``），
+    名字为空的行跳过，前端查不到就退回解包数据里推导出的版本名。
+    """
+    out: dict[str, str] = {}
+    for row in read_wiki_tabx(MAP_VERSION_LABEL_WIKI):
+        version_id = row.get("id")
+        if version_id is None or str(version_id).strip() == "":
+            continue
+        label = row.get("name")
+        if label is None:
+            continue
+        label = str(label).strip()
+        if not label:
+            continue
+        out[str(version_id).strip()] = label
+    return out

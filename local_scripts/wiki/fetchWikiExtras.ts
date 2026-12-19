@@ -15,6 +15,8 @@
  *                                （商店商品出现条件文案，上传脚本会自动追加新 id）
  *   Data:EnemyOverrideFloor.tabx -> local_scripts/work/wiki/Data_EnemyOverrideFloor.tabx.json
  *                                （强化布怪楼层 ID 到层名的精简映射）
+ *   Data:MapVersionLabel.tabx -> local_scripts/work/wiki/Data_MapVersionLabel.tabx.json
+ *                                （地图版本 ID 到标注文案的精简映射；页面未建时写空快照）
  *   Data:EffectKind.json      -> public/mock/EffectKindResponse.json
  *                                （包成 {"items":[扁平字典], "count", "page", "limit"}，
  *                                 与 build_mock 现有的 EffectKindResponse.json 形状一致）
@@ -39,13 +41,18 @@ const WIKI_TABX_DIR = path.join(ROOT, 'local_scripts', 'work', 'wiki');
 const USER_AGENT = 'Yuee-Tool/0.1';
 
 /** wiki 页面标题 -> 本地落盘相对路径（相对 ROOT 或 MOCK_DIR） */
-const TARGETS: { title: string; out: string; asEffectKind?: boolean }[] = [
+const TARGETS: { title: string; out: string; asEffectKind?: boolean; optional?: boolean }[] = [
     { title: 'Data:CharacterExtra.tabx', out: path.join(WIKI_TABX_DIR, 'Data_CharacterExtra.tabx.json') },
     { title: 'Data:EquipmentExtra.tabx', out: path.join(WIKI_TABX_DIR, 'Data_EquipmentExtra.tabx.json') },
     { title: 'Data:遗物酒.tabx', out: path.join(WIKI_TABX_DIR, 'Data_遗物酒.tabx.json') },
     { title: 'Data:角色抽取率.tabx', out: path.join(WIKI_TABX_DIR, 'Data_角色抽取率.tabx.json') },
     { title: 'Data:ShopCondition.tabx', out: path.join(WIKI_TABX_DIR, 'Data_ShopCondition.tabx.json') },
     { title: 'Data:EnemyOverrideFloor.tabx', out: path.join(WIKI_TABX_DIR, 'Data_EnemyOverrideFloor.tabx.json') },
+    {
+        title: 'Data:MapVersionLabel.tabx',
+        out: path.join(WIKI_TABX_DIR, 'Data_MapVersionLabel.tabx.json'),
+        optional: true,
+    },
     { title: 'Data:EffectKind.json', out: path.join(MOCK_DIR, 'EffectKindResponse.json'), asEffectKind: true },
 ];
 
@@ -98,7 +105,21 @@ async function main(): Promise<void> {
     for (const target of TARGETS) {
         const page = await readPage(bot, target.title);
         if (!page?.content) {
-            throw new Error(`${target.title}: 读不到页面，停止拉取以避免 mock 使用过期快照`);
+            if (!target.optional) {
+                throw new Error(`${target.title}: 读不到页面，停止拉取以避免 mock 使用过期快照`);
+            }
+            console.warn(`  ! ${target.title}: 页面不存在，写入空快照`);
+            await fs.writeFile(
+                target.out,
+                JSON.stringify(
+                    { schema: { fields: [{ name: 'id', type: 'string' }, { name: 'name', type: 'string' }] }, data: [] },
+                    null,
+                    2,
+                ),
+                'utf8',
+            );
+            ok++;
+            continue;
         }
 
         let text = page.content;

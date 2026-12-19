@@ -4,11 +4,14 @@
 
     <src>/floors.json                       { maps: [...], floors: [...] }  层为单位
     <src>/unclassified.json                 { pools: [...] }                挂不到层的编队池（敌群）
+    <MD>/EventMaster.json                   活动 / 常驻版本
     <MD>/DungeonNotoriousRepopEnemy.json    NM 编队 -> 刷新调度
     <MD>/DungeonNotoriousPosition.json      NM 调度 -> 刷新楼层
+    <MD>/EnemyFormation.json                编队 -> condition_id
 
 只保留页面需要的字段，敌人一律只留 ``enemy_id``，名称 / 属性由前端查敌人模块。
-NM 编队会额外标注“恶名昭彰的魔物”，并用调度表补齐确定刷新楼层。
+地图版本以 EventMaster 调度为主，未覆盖的 condition_id 作为条件版本保留；
+敌群顶层仍保留旧字段，新增 ``variants`` 表达版本维度的敌人差异。
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import MD, UNPACK  # noqa: E402
+from common import MD, UNPACK, WIKI_TABX_DIR  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 #: 构建数据放在解包仓库的 `map_v3/`（已入库，由 tools/map_export.py 生成）
@@ -32,10 +35,52 @@ def read_json(path: str):
         return json.load(fh)
 
 
+def maybe_read_json(path: str) -> list[dict]:
+    if not os.path.isfile(path):
+        return []
+    try:
+        return read_json(path)
+    except (OSError, ValueError):
+        return []
+
+
 def write_json(path: str, data) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+
+
+def write_map_version_label_source(ctx: dict) -> str:
+    """写本地追补源：线上 ``Data:MapVersionLabel.tabx`` 已有文案保留，只补新版本 ID。"""
+    labels: dict[str, str] = {}
+    for versions in ctx["versions_by_map"].values():
+        for version in versions:
+            labels.setdefault(version["id"], version["label"])
+    path = os.path.join(WIKI_TABX_DIR, "Data_MapVersionLabelLocal.tabx.json")
+    write_json(path, {
+        "description": {
+            "zh": "地图版本 ID 到标注文案的映射；已有行由人工维护，脚本只追加新版本 ID。",
+        },
+        "schema": {
+            "fields": [
+                {"name": "id", "type": "string", "title": {"en": "id", "zh": "版本ID"}},
+                {"name": "name", "type": "string", "title": {"en": "name", "zh": "标注"}},
+            ],
+        },
+        "data": [[version_id, labels[version_id]] for version_id in sorted(labels)],
+    })
+    return path
+
+
+def name_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict):
+        return ""
+    for key in ("zhs", "ja", "en"):
+        if value.get(key):
+            return str(value[key])
+    return ""
 
 
 def norm_levels(lo: int, hi: int) -> tuple[int, int]:
@@ -43,6 +88,251 @@ def norm_levels(lo: int, hi: int) -> tuple[int, int]:
     if lo > hi:
         lo, hi = hi, lo
     return lo, hi
+
+
+def build_version_context(floors_src: dict, pools_src: dict) -> dict:
+    """生成地图版本、condition_id 归属与展示名。
+
+    - 显式版本来自 EventMaster：活动版 / 常驻版 + schedule_id。
+    - 显式版本的 condition_id 来自对应的 NM 调度编队。
+    - 其他 condition_id 作为条件版本保留，避免把不同刷新分支混在一起。
+    """
+    floor_map_by_id = {floor["id"]: floor["mapId"] for floor in floors_src["floors"]}
+    valid_map_ids = {item["id"] for item in floors_src["maps"]}
+
+    versions_by_map: dict[int, list[dict]] = {}
+    version_index: dict[int, dict[str, dict]] = {}
+    owners: dict[int, dict[int, str]] = {}
+    labels: dict[str, str] = {"default": "默认"}
+
+    def add_version(map_id: int, version: dict) -> None:
+        if map_id not in valid_map_ids:
+            return
+        index = version_index.setdefault(map_id, {})
+        if version["id"] in index:
+            return
+        index[version["id"]] = version
+        versions_by_map.setdefault(map_id, []).append(version)
+        labels[version["id"]] = version["label"]
+
+    def add_owner(map_id: int, condition_id: int, version_id: str) -> None:
+        if map_id in valid_map_ids:
+            owners.setdefault(map_id, {})[int(condition_id)] = version_id
+
+    for map_id in valid_map_ids:
+        add_version(
+            map_id,
+            {
+                "id": "default",
+                "label": "默认",
+                "kind": "default",
+                "schedule_id": 0,
+                "event_id": 0,
+                "is_permanent": True,
+                "mission_group_id": 0,
+                "floor_ids": [],
+                "condition_ids": [],
+            },
+        )
+
+    events = maybe_read_json(os.path.join(MD, "EventMaster.json"))
+    schedules = maybe_read_json(os.path.join(MD, "DungeonNotoriousSchedule.json"))
+    positions = maybe_read_json(os.path.join(MD, "DungeonNotoriousPosition.json"))
+    repops = maybe_read_json(os.path.join(MD, "DungeonNotoriousRepopEnemy.json"))
+    formations = maybe_read_json(os.path.join(MD, "EnemyFormation.json"))
+
+    schedule_to_notorious: dict[int, list[int]] = {}
+    for row in schedules:
+        schedule_id = row.get("schedule_id")
+        if schedule_id:
+            schedule_to_notorious.setdefault(int(schedule_id), []).append(int(row["id"]))
+    notorious_floor_ids: dict[int, set[int]] = {}
+    for row in positions:
+        nid = row.get("notorious_schedule_id")
+        floor_id = row.get("floor_id")
+        if nid and floor_id:
+            notorious_floor_ids.setdefault(int(nid), set()).add(int(floor_id))
+    notorious_formations: dict[int, set[int]] = {}
+    for row in repops:
+        nid = row.get("notorious_schedule_id")
+        formation_id = row.get("enemy_formation_id")
+        if nid and formation_id:
+            notorious_formations.setdefault(int(nid), set()).add(int(formation_id))
+    conditions_by_formation: dict[int, set[int]] = {}
+    for row in formations:
+        formation_id = row.get("formation_id")
+        condition_id = row.get("condition_id")
+        if formation_id and condition_id:
+            conditions_by_formation.setdefault(int(formation_id), set()).add(int(condition_id))
+
+    # 事件 -> 地图：优先 dungeon_id，其次用 NM 刷新楼层反查地图。
+    event_candidates: dict[int, dict] = {}
+    for event in events:
+        schedule_id = int(event.get("schedule_id") or 0)
+        map_ids: set[int] = set()
+        if event.get("dungeon_id"):
+            map_ids.add(int(event["dungeon_id"]))
+        for nid in schedule_to_notorious.get(schedule_id, []):
+            for floor_id in notorious_floor_ids.get(nid, set()):
+                map_id = floor_map_by_id.get(floor_id)
+                if map_id:
+                    map_ids.add(map_id)
+        for map_id in map_ids:
+            if map_id not in valid_map_ids:
+                continue
+            key = (map_id, schedule_id, name_text(event.get("name")))
+            priority = (1 if event.get("mission_group_id") else 0, 1 if event.get("dungeon_id") else 0, int(event["id"]))
+            old = event_candidates.get(key)
+            if old and old["priority"] >= priority:
+                continue
+            event_candidates[key] = {
+                "priority": priority,
+                "map_id": map_id,
+                "event_id": int(event["id"]),
+                "schedule_id": schedule_id,
+                "name": name_text(event.get("name")),
+                "is_permanent": bool(event.get("is_permanent")),
+                "mission_group_id": int(event.get("mission_group_id") or 0),
+            }
+
+    version_condition_candidates: dict[str, dict[int, set[int]]] = {}
+    for candidate in event_candidates.values():
+        version_id = (
+            f"permanent_{candidate['event_id']}"
+            if candidate["is_permanent"]
+            else f"event_{candidate['event_id']}"
+        )
+        floor_ids: set[int] = set()
+        for nid in schedule_to_notorious.get(candidate["schedule_id"], []):
+            floor_ids.update(notorious_floor_ids.get(nid, set()))
+        condition_ids: set[int] = set()
+        for nid in schedule_to_notorious.get(candidate["schedule_id"], []):
+            for formation_id in notorious_formations.get(nid, set()):
+                condition_ids.update(conditions_by_formation.get(formation_id, set()))
+        add_version(
+            candidate["map_id"],
+            {
+                "id": version_id,
+                "label": (
+                    f"{'常驻版' if candidate['is_permanent'] else '活动版'}：{candidate['name']}"
+                    if candidate["name"]
+                    else ('常驻版' if candidate['is_permanent'] else '活动版')
+                ),
+                "kind": "permanent" if candidate["is_permanent"] else "event",
+                "schedule_id": candidate["schedule_id"],
+                "event_id": candidate["event_id"],
+                "is_permanent": candidate["is_permanent"],
+                "mission_group_id": candidate["mission_group_id"],
+                "floor_ids": sorted(floor_ids),
+                "condition_ids": sorted(condition_ids),
+            },
+        )
+        version_condition_candidates.setdefault(version_id, {}).setdefault(candidate["map_id"], set()).update(condition_ids)
+
+    # condition 同时属于多个显式版本时，归常驻版；否则归唯一出现版本。
+    condition_counts: dict[int, dict[str, int]] = {}
+    for version_id, by_map in version_condition_candidates.items():
+        for condition_ids in by_map.values():
+            for condition_id in condition_ids:
+                condition_counts.setdefault(condition_id, {})
+                condition_counts[condition_id][version_id] = condition_counts[condition_id].get(version_id, 0) + 1
+    for condition_id, counts in condition_counts.items():
+        if not counts:
+            continue
+        versions = [version_index[map_id][version_id] for map_id in version_index for version_id in version_index[map_id] if version_id in counts]
+        permanent = next((item for item in versions if item.get("is_permanent")), None)
+        chosen = permanent or min(versions, key=lambda item: item["id"])
+        for map_id, version_index_map in version_index.items():
+            if chosen["id"] in version_index_map:
+                add_owner(map_id, condition_id, chosen["id"])
+                break
+
+    # 按最终归属回写显式版本的 condition_ids，避免活动版残留常驻版条件。
+    for map_id, versions in versions_by_map.items():
+        for version in versions:
+            version["condition_ids"] = sorted(
+                condition_id
+                for condition_id, version_id in owners.get(map_id, {}).items()
+                if version_id == version["id"]
+            )
+
+    # 收集所有出现的 condition_id，未归属者做条件版本。
+    conditions_by_map: dict[int, set[int]] = {}
+    for floor in floors_src["floors"]:
+        map_id = floor["mapId"]
+        for row in floor.get("formations") or []:
+            if row.get("conditionId"):
+                conditions_by_map.setdefault(map_id, set()).add(int(row["conditionId"]))
+    for pool in pools_src.get("pools") or []:
+        map_ids = {
+            floor_map_by_id.get(item["id"])
+            for item in (pool.get("floors") or [])
+            if floor_map_by_id.get(item["id"])
+        }
+        for row in pool.get("rows") or []:
+            if not row.get("conditionId"):
+                continue
+            for map_id in map_ids:
+                conditions_by_map.setdefault(map_id, set()).add(int(row["conditionId"]))
+
+    for map_id, condition_ids in conditions_by_map.items():
+        for condition_id in sorted(condition_ids):
+            if condition_id in owners.get(map_id, {}):
+                continue
+            version_id = f"cond_{condition_id}"
+            add_version(
+                map_id,
+                {
+                    "id": version_id,
+                    "label": f"条件 {condition_id}",
+                    "kind": "condition",
+                    "schedule_id": 0,
+                    "event_id": 0,
+                    "is_permanent": False,
+                    "mission_group_id": 0,
+                    "floor_ids": [],
+                    "condition_ids": [condition_id],
+                },
+            )
+            add_owner(map_id, condition_id, version_id)
+
+    add_default_owner = {
+        "id": "default",
+        "label": "默认",
+        "kind": "default",
+        "schedule_id": 0,
+        "event_id": 0,
+        "is_permanent": True,
+        "mission_group_id": 0,
+        "floor_ids": [],
+        "condition_ids": [],
+    }
+    return {
+        "versions_by_map": versions_by_map,
+        "version_index": version_index,
+        "owners": owners,
+        "labels": labels,
+        "default_version": add_default_owner,
+        "floor_map_by_id": floor_map_by_id,
+    }
+
+
+def version_id_of(condition_id: int, map_id: int | None, ctx: dict) -> str:
+    if not condition_id:
+        return "default"
+    if map_id is not None and condition_id in ctx["owners"].get(map_id, {}):
+        return ctx["owners"][map_id][condition_id]
+    return f"cond_{condition_id}"
+
+
+def version_label_of(version_id: str, ctx: dict) -> str:
+    return ctx["labels"].get(version_id, version_id)
+
+
+def version_order(map_id: int | None, ctx: dict) -> list[str]:
+    if map_id is None:
+        return []
+    return [item["id"] for item in ctx["versions_by_map"].get(map_id, [])]
 
 
 def notorious_formation_floors() -> dict[int, set[int]]:
@@ -110,6 +400,21 @@ def enemy_ref(row: dict) -> dict:
     }
 
 
+def enemy_ref_from_member(row: dict) -> dict:
+    lo, hi = norm_levels(row.get("level", 0), row.get("maxLevel", 0))
+    return {"enemy_id": row["enemyId"], "lv_min": lo, "lv_max": hi, "rows": 1}
+
+
+def add_enemy_bucket(bucket: dict, enemy_id: int, lo: int, hi: int) -> None:
+    current = bucket.get(enemy_id)
+    if current is None:
+        bucket[enemy_id] = {"enemy_id": enemy_id, "lv_min": lo, "lv_max": hi, "rows": 1}
+    else:
+        current["lv_min"] = min(current["lv_min"], lo)
+        current["lv_max"] = max(current["lv_max"], hi)
+        current["rows"] += 1
+
+
 def member(row: dict) -> dict:
     pos = row.get("position") or [0, 0]
     lo, hi = norm_levels(row.get("level", 0), row.get("maxLevel", 0))
@@ -125,11 +430,13 @@ def member(row: dict) -> dict:
     }
 
 
-def formation(row: dict) -> dict:
+def formation(row: dict, ctx: dict, map_id: int | None = None) -> dict:
     lv = row.get("levelRange") or [0, 0]
     lo = lv[0] if len(lv) > 0 else 0
     hi = lv[1] if len(lv) > 1 else 0
     lo, hi = norm_levels(lo, hi)
+    condition_id = int(row.get("conditionId") or 0)
+    version_id = version_id_of(condition_id, map_id, ctx)
     return {
         "formation_id": row["formationId"],
         "row_id": row["rowId"],
@@ -146,7 +453,9 @@ def formation(row: dict) -> dict:
         "drop_probability": row.get("dropProbability", 0),
         "trap_id": row.get("trapId", 0),
         "rare_trap_id": row.get("rareTrapId", 0),
-        "condition_id": row.get("conditionId", 0),
+        "condition_id": condition_id,
+        "version_id": version_id,
+        "version_label": version_label_of(version_id, ctx),
         "respawn_kind": row.get("respawnKind", 0),
         "symbol_id": row.get("enemySymbolId", 0),
         "symbol_kind": row.get("enemySymbolKind", 0),
@@ -158,11 +467,36 @@ def formation(row: dict) -> dict:
     }
 
 
-def floor_doc(row: dict) -> dict:
+def floor_doc(row: dict, ctx: dict) -> dict:
+    map_id = row["mapId"]
+    formations = row.get("formations") or []
+    version_rows: dict[str, list[dict]] = {}
+    for formation_row in formations:
+        condition_id = int(formation_row.get("conditionId") or 0)
+        version_id = version_id_of(condition_id, map_id, ctx)
+        version_rows.setdefault(version_id, []).append(formation_row)
+    variants = []
+    for version_id in version_order(map_id, ctx):
+        if version_id not in version_rows:
+            continue
+        normal: dict[int, dict] = {}
+        notorious: dict[int, dict] = {}
+        for formation_row in version_rows[version_id]:
+            for item in formation_row.get("members") or []:
+                lo, hi = norm_levels(item.get("level", 0), item.get("maxLevel", 0))
+                bucket = notorious if item.get("isNotorious") else normal
+                add_enemy_bucket(bucket, item["enemyId"], lo, hi)
+        variants.append({
+            "version_id": version_id,
+            "version_label": version_label_of(version_id, ctx),
+            "normal_enemies": sorted(normal.values(), key=lambda item: item["enemy_id"]),
+            "notorious_enemies": sorted(notorious.values(), key=lambda item: item["enemy_id"]),
+            "formation_ids": sorted({item["formationId"] for item in version_rows[version_id]}),
+        })
     return {
         "id": row["id"],
         "name": row["name"],
-        "map_id": row["mapId"],
+        "map_id": map_id,
         "map_name": row["mapName"],
         "area_id": row["areaId"],
         "scene_name": row.get("sceneName") or "",
@@ -170,16 +504,19 @@ def floor_doc(row: dict) -> dict:
         "floor_attribute": row.get("floorAttribute", 0),
         "enemy_placement": row.get("enemyPlacement") or [0, 0],
         "bgm": row.get("bgm") or "",
+        "version_ids": sorted(version_rows),
+        "variants": variants,
         "normal_enemies": [enemy_ref(item) for item in (row.get("normalEnemies") or [])],
         "notorious_enemies": [enemy_ref(item) for item in (row.get("notoriousEnemies") or [])],
-        "formations": [formation(item) for item in (row.get("formations") or [])],
+        "formations": [formation(item, ctx, map_id) for item in formations],
     }
 
 
-def pool_doc(formation_id: int, group: dict, category: str) -> dict:
-    """一条 = 一个编队分组；``floors`` 只放能确定关联上的层，不做任何推断。"""
-    rows = sorted(group["rows"].values(), key=lambda item: item.get("rowId", 0))
+def summarize_rows(rows: list[dict], group: dict, ctx: dict, map_id: int | None) -> dict:
     ranges: list[list[int]] = []
+    normal: dict[int, dict] = {}
+    notorious: dict[int, dict] = {}
+    notorious_flag = False
     for row in rows:
         level = row.get("levelRange") or [0, 0]
         lo = level[0] if len(level) > 0 else 0
@@ -188,29 +525,69 @@ def pool_doc(formation_id: int, group: dict, category: str) -> dict:
         pair = [lo, hi]
         if pair not in ranges:
             ranges.append(pair)
+        seen: set[int] = set()
+        for item in row.get("members") or []:
+            enemy_id = item["enemyId"]
+            if enemy_id in seen:
+                continue
+            seen.add(enemy_id)
+            is_notorious = bool(item.get("isNotorious"))
+            if is_notorious:
+                notorious_flag = True
+            e_lo, e_hi = norm_levels(item.get("level", 0), item.get("maxLevel", 0))
+            add_enemy_bucket(notorious if is_notorious else normal, enemy_id, e_lo, e_hi)
     ranges.sort()
     return {
-        "id": formation_id,
-        "category": category,
         "row_count": len(rows),
         "lv_ranges": ranges,
-        "normal_enemies": sorted(group["normal"].values(), key=lambda item: item["enemy_id"]),
-        "notorious_enemies": sorted(group["notorious"].values(), key=lambda item: item["enemy_id"]),
-        "floors": sorted(group["floors"].values(), key=lambda item: item["id"]),
-        "notorious": bool(group.get("notorious_flag")),
-        "notorious_label": "恶名昭彰的魔物" if group.get("notorious_flag") else "",
-        "formations": [formation(row) for row in rows],
+        "normal_enemies": sorted(normal.values(), key=lambda item: item["enemy_id"]),
+        "notorious_enemies": sorted(notorious.values(), key=lambda item: item["enemy_id"]),
+        "notorious": notorious_flag,
+        "notorious_label": "恶名昭彰的魔物" if notorious_flag else "",
+        "formations": [formation(row, ctx, map_id) for row in rows],
     }
 
 
-def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
+def pool_doc(formation_id: int, group: dict, category: str, ctx: dict) -> dict:
+    """一条 = 一个编队分组；``variants`` 按版本拆出成员差异，旧字段仍为合并视图。"""
+    rows = sorted(group["rows"].values(), key=lambda item: item.get("rowId", 0))
+    summary = summarize_rows(rows, group, ctx, group.get("map_id"))
+    variants = []
+    for version_id in group.get("version_order", []):
+        version_rows = sorted(
+            group["version_rows"].get(version_id, {}).values(),
+            key=lambda item: item.get("rowId", 0),
+        )
+        if not version_rows:
+            continue
+        variant_summary = summarize_rows(version_rows, group, ctx, group.get("map_id"))
+        # formations 已在顶层按行带 version_id，variant 不再重复同一份大数组。
+        variant_summary.pop("formations", None)
+        variants.append({
+            "version_id": version_id,
+            "version_label": version_label_of(version_id, ctx),
+            **variant_summary,
+        })
+    return {
+        "id": formation_id,
+        "category": category,
+        "version_ids": group.get("version_order", []),
+        "variants": variants,
+        **summary,
+        "floors": sorted(group["floors"].values(), key=lambda item: item["id"]),
+    }
+
+
+def build_pools(floors_src: dict, pools_src: dict, ctx: dict) -> list[dict]:
     """所有编队分组：层里出现的 + 挂不到层的池，合并成同一份清单。"""
     groups: dict[int, dict] = {}
+    floor_map_by_id = ctx["floor_map_by_id"]
 
     def group_of(formation_id: int) -> dict:
         if formation_id not in groups:
             groups[formation_id] = {
-                "rows": {}, "floors": {}, "normal": {}, "notorious": {}, "notorious_flag": False,
+                "rows": {}, "floors": {}, "version_rows": {}, "version_order": [],
+                "map_id": None,
             }
         return groups[formation_id]
 
@@ -219,6 +596,10 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
             floor["id"],
             {"id": floor["id"], "name": floor.get("name", ""), "map_name": floor.get("mapName", "")},
         )
+        if group.get("map_id") is None:
+            map_id = floor_map_by_id.get(floor["id"])
+            if map_id:
+                group["map_id"] = map_id
 
     def add_row(row: dict, floor: dict | None = None, extra_floors: list[dict] | None = None) -> None:
         group = group_of(row["formationId"])
@@ -227,24 +608,24 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
             add_floor_ref(group, floor)
         for linked in extra_floors or []:
             add_floor_ref(group, linked)
-        # 同一行里同一敌人只算一次，避免站位重复计数
-        seen: set[int] = set()
-        for item in row.get("members") or []:
-            enemy_id = item["enemyId"]
-            if enemy_id in seen:
-                continue
-            seen.add(enemy_id)
-            if item.get("isNotorious"):
-                group["notorious_flag"] = True
-            bucket = group["notorious"] if item.get("isNotorious") else group["normal"]
-            lv_min, lv_max = norm_levels(item.get("level", 0), item.get("maxLevel", 0))
-            current = bucket.get(enemy_id)
-            if current is None:
-                bucket[enemy_id] = {"enemy_id": enemy_id, "lv_min": lv_min, "lv_max": lv_max, "rows": 1}
-            else:
-                current["lv_min"] = min(current["lv_min"], lv_min)
-                current["lv_max"] = max(current["lv_max"], lv_max)
-                current["rows"] += 1
+        condition_id = int(row.get("conditionId") or 0)
+        version_id = version_id_of(condition_id, group.get("map_id"), ctx)
+        if version_id not in group["version_rows"]:
+            group["version_rows"][version_id] = {}
+            group["version_order"].append(version_id)
+        group["version_rows"][version_id].setdefault(row["rowId"], row)
+
+    def reassign_group_versions(group: dict) -> None:
+        # 未挂层编队的 map_id 可能在 prefab/NM 楼层补齐后才确定，需重新归类。
+        group["version_rows"] = {}
+        group["version_order"] = []
+        for row in group["rows"].values():
+            condition_id = int(row.get("conditionId") or 0)
+            version_id = version_id_of(condition_id, group.get("map_id"), ctx)
+            if version_id not in group["version_rows"]:
+                group["version_rows"][version_id] = {}
+                group["version_order"].append(version_id)
+            group["version_rows"][version_id].setdefault(row["rowId"], row)
 
     for floor in floors_src["floors"]:
         for row in floor.get("formations") or []:
@@ -263,13 +644,15 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
     floor_by_id = {floor["id"]: floor for floor in floors_src["floors"]}
     for formation_id, floor_ids in notorious_formation_floors().items():
         group = groups.get(formation_id)
-        if group is None or not group.get("notorious_flag"):
+        if group is None:
             continue
-        group["notorious_flag"] = True
         for floor_id in sorted(floor_ids):
             floor = floor_by_id.get(floor_id)
             if floor is not None:
                 add_floor_ref(group, floor)
+
+    for group in groups.values():
+        reassign_group_versions(group)
 
     prefab_ids = set(pools_src.get("prefabMasterIds") or [])
     return [
@@ -277,6 +660,7 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
             formation_id,
             product,
             "场景布怪" if formation_id in prefab_ids else "常规编队",
+            ctx,
         )
         for formation_id, product in sorted(groups.items())
     ]
@@ -290,20 +674,23 @@ def main(argv: list[str]) -> int:
 
     floors_src = read_json(os.path.join(args.src, "floors.json"))
     pools_src = read_json(os.path.join(args.src, "unclassified.json"))
+    ctx = build_version_context(floors_src, pools_src)
+    label_source = write_map_version_label_source(ctx)
 
-    maps = [
-        {
-            "id": item["id"],
+    maps = []
+    for item in floors_src["maps"]:
+        map_id = item["id"]
+        maps.append({
+            "id": map_id,
             "name": item["name"],
             "kind": item.get("kind") or 0,
             "group_id": item.get("groupId") or 0,
             "town_name": item.get("townName") or "",
             "floor_ids": item.get("floorIds") or [],
-        }
-        for item in floors_src["maps"]
-    ]
-    floors = [floor_doc(item) for item in floors_src["floors"]]
-    pools = build_pools(floors_src, pools_src)
+            "versions": ctx["versions_by_map"].get(map_id, []),
+        })
+    floors = [floor_doc(item, ctx) for item in floors_src["floors"]]
+    pools = build_pools(floors_src, pools_src, ctx)
 
     write_json(os.path.join(args.out, "map.json"), {"maps": maps, "floors": floors})
     write_json(os.path.join(args.out, "enemyPool.json"), {"pools": pools})
