@@ -2,10 +2,13 @@
 
 数据来源（解包仓库）::
 
-    <src>/floors.json        { maps: [...], floors: [...] }  层为单位
-    <src>/unclassified.json  { pools: [...] }                挂不到层的编队池（敌群）
+    <src>/floors.json                       { maps: [...], floors: [...] }  层为单位
+    <src>/unclassified.json                 { pools: [...] }                挂不到层的编队池（敌群）
+    <MD>/DungeonNotoriousRepopEnemy.json    NM 编队 -> 刷新调度
+    <MD>/DungeonNotoriousPosition.json      NM 调度 -> 刷新楼层
 
 只保留页面需要的字段，敌人一律只留 ``enemy_id``，名称 / 属性由前端查敌人模块。
+NM 编队会额外标注“恶名昭彰的魔物”，并用调度表补齐确定刷新楼层。
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import UNPACK  # noqa: E402
+from common import MD, UNPACK  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 #: 构建数据放在解包仓库的 `map_v3/`（已入库，由 tools/map_export.py 生成）
@@ -40,6 +43,58 @@ def norm_levels(lo: int, hi: int) -> tuple[int, int]:
     if lo > hi:
         lo, hi = hi, lo
     return lo, hi
+
+
+def notorious_formation_floors() -> dict[int, set[int]]:
+    """NM 编队 ID -> 确定刷新楼层集合。
+
+    `EnemyLayout.is_notorious` 标记成员是不是 NM，但布怪编队号（如 7015080000）
+    不一定等于真实楼层；先用 DungeonNotoriousRepopEnemy / Position 反查权威楼层。
+    同条件（`condition_id`）的 NM 变体编队（如 7015084000~9000）没有单独调度行，
+    但和普通 NM 共用刷新条件，按条件继承同一批确定楼层。
+    """
+    repop_path = os.path.join(MD, "DungeonNotoriousRepopEnemy.json")
+    position_path = os.path.join(MD, "DungeonNotoriousPosition.json")
+    formation_path = os.path.join(MD, "EnemyFormation.json")
+    if not os.path.isfile(repop_path) or not os.path.isfile(position_path):
+        return {}
+    floors_by_schedule: dict[int, set[int]] = {}
+    for row in read_json(position_path):
+        schedule_id = row.get("notorious_schedule_id")
+        floor_id = row.get("floor_id")
+        if schedule_id and floor_id:
+            floors_by_schedule.setdefault(int(schedule_id), set()).add(int(floor_id))
+    out: dict[int, set[int]] = {}
+    for row in read_json(repop_path):
+        formation_id = row.get("enemy_formation_id")
+        schedule_id = row.get("notorious_schedule_id")
+        if not formation_id or not schedule_id:
+            continue
+        out.setdefault(int(formation_id), set()).update(
+            floors_by_schedule.get(int(schedule_id), set())
+        )
+
+    if not os.path.isfile(formation_path):
+        return out
+    conditions_by_formation: dict[int, set[int]] = {}
+    formation_ids_by_condition: dict[int, set[int]] = {}
+    for row in read_json(formation_path):
+        formation_id = row.get("formation_id")
+        condition_id = row.get("condition_id")
+        if not formation_id or not condition_id:
+            continue
+        conditions_by_formation.setdefault(int(formation_id), set()).add(int(condition_id))
+        formation_ids_by_condition.setdefault(int(condition_id), set()).add(int(formation_id))
+    for formation_id, conditions in conditions_by_formation.items():
+        if formation_id in out:
+            continue
+        inherited: set[int] = set()
+        for condition_id in conditions:
+            for other_id in formation_ids_by_condition.get(condition_id, set()):
+                inherited.update(out.get(other_id, set()))
+        if inherited:
+            out[formation_id] = inherited
+    return out
 
 
 def enemy_ref(row: dict) -> dict:
@@ -142,6 +197,8 @@ def pool_doc(formation_id: int, group: dict, category: str) -> dict:
         "normal_enemies": sorted(group["normal"].values(), key=lambda item: item["enemy_id"]),
         "notorious_enemies": sorted(group["notorious"].values(), key=lambda item: item["enemy_id"]),
         "floors": sorted(group["floors"].values(), key=lambda item: item["id"]),
+        "notorious": bool(group.get("notorious_flag")),
+        "notorious_label": "恶名昭彰的魔物" if group.get("notorious_flag") else "",
         "formations": [formation(row) for row in rows],
     }
 
@@ -152,7 +209,9 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
 
     def group_of(formation_id: int) -> dict:
         if formation_id not in groups:
-            groups[formation_id] = {"rows": {}, "floors": {}, "normal": {}, "notorious": {}}
+            groups[formation_id] = {
+                "rows": {}, "floors": {}, "normal": {}, "notorious": {}, "notorious_flag": False,
+            }
         return groups[formation_id]
 
     def add_floor_ref(group: dict, floor: dict) -> None:
@@ -175,6 +234,8 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
             if enemy_id in seen:
                 continue
             seen.add(enemy_id)
+            if item.get("isNotorious"):
+                group["notorious_flag"] = True
             bucket = group["notorious"] if item.get("isNotorious") else group["normal"]
             lv_min, lv_max = norm_levels(item.get("level", 0), item.get("maxLevel", 0))
             current = bucket.get(enemy_id)
@@ -197,6 +258,18 @@ def build_pools(floors_src: dict, pools_src: dict) -> list[dict]:
     for formation_id, group in groups.items():
         for linked in prefab_floor_links.get(str(formation_id), []):
             add_floor_ref(group, linked)
+
+    # NM 编队号不等于楼层号：用专用调度表补齐可确定关联的真实刷新楼层。
+    floor_by_id = {floor["id"]: floor for floor in floors_src["floors"]}
+    for formation_id, floor_ids in notorious_formation_floors().items():
+        group = groups.get(formation_id)
+        if group is None or not group.get("notorious_flag"):
+            continue
+        group["notorious_flag"] = True
+        for floor_id in sorted(floor_ids):
+            floor = floor_by_id.get(floor_id)
+            if floor is not None:
+                add_floor_ref(group, floor)
 
     prefab_ids = set(pools_src.get("prefabMasterIds") or [])
     return [

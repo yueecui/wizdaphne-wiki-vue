@@ -10,7 +10,17 @@
                                     敌群 {{ poolId ?? '—' }}
                                 </div>
                                 <div v-if="pool" class="text-sm text-gray-400">
-                                    <span class="mr-2">{{ pool.category || '常规编队' }}</span>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span>{{ pool.category || '常规编队' }}</span>
+                                        <NTag
+                                            v-if="pool.notorious"
+                                            size="tiny"
+                                            type="error"
+                                            :bordered="false"
+                                        >
+                                            {{ pool.notorious_label || '恶名昭彰的魔物' }}
+                                        </NTag>
+                                    </div>
                                     <template v-if="pool.floors.length">
                                         <template v-for="(floor, index) in pool.floors" :key="floor.id">
                                             <span v-if="index" class="mx-1 opacity-60">/</span>
@@ -101,7 +111,9 @@
 
                                         <div v-if="pool.notorious_enemies.length" class="flex flex-col gap-2">
                                             <div class="flex items-center gap-2">
-                                                <span class="text-light font-bold">强敌</span>
+                                                <span class="text-light font-bold">
+                                                    {{ pool.notorious ? '恶名昭彰的魔物（NM）' : '强敌' }}
+                                                </span>
                                                 <span class="text-xs opacity-60">{{ pool.notorious_enemies.length }} 种</span>
                                             </div>
                                             <div class="flex flex-wrap gap-1">

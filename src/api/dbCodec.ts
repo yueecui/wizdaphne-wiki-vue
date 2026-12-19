@@ -778,10 +778,12 @@ const POOL_FLOOR: FieldSpec[] = [
     { long: 'map_name', short: 'mn', kind: 'str' },
 ];
 
-/** 一条 = 一个敌群（敌群页；含能确定关联的层，不做推断） */
+/** 一条 = 一个敌群（敌群页；含能确定关联的层，NM 由专用调度表补齐层） */
 export const ENEMY_POOL_FIELDS: FieldSpec[] = [
     { long: 'id', short: 'i', kind: 'num' },
     { long: 'category', short: 'ct', kind: 'str' },
+    { long: 'notorious', short: 'nt', kind: 'bool' },
+    { long: 'notorious_label', short: 'nl', kind: 'str' },
     { long: 'row_count', short: 'rc', kind: 'num' },
     { long: 'lv_ranges', short: 'lr', kind: 'numArrArr' },
     { long: 'normal_enemies', short: 'ne', kind: 'objArr', fields: MAP_ENEMY },

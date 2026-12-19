@@ -853,6 +853,10 @@ export interface RawEnemyPool {
     id: number;
     /** 敌群来源：常规编队 / 场景布怪（旧缓存缺字段时按常规编队处理） */
     category?: string;
+    /** 恶名昭彰的魔物（NM）编队 */
+    notorious?: boolean;
+    /** NM 展示名，正常为空 */
+    notorious_label?: string;
     row_count: number;
     lv_ranges: number[][];
     normal_enemies: RawMapEnemyRef[];
@@ -879,7 +883,7 @@ const DB_NAME = 'wizdaphne-wiki-v2';
  * ``Data:Version.json`` 不由上传脚本维护，光上传数据不会触发重下，
  * 所以这里 bump 一版，让老缓存整体重建（含旧的杂物整理缓存）。
  */
-export const DB_SCHEMA_VERSION = 16;
+export const DB_SCHEMA_VERSION = 17;
 
 /**
  * 杂物整理结果（官网抓包 → JunkItem 全量几率组合）。

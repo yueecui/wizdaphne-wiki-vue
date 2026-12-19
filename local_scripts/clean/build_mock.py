@@ -849,6 +849,8 @@ POOL_FLOOR = [
 ENEMY_POOL = [
     ("id", "i", "num"),
     ("category", "ct", "str"),
+    ("notorious", "nt", "bool"),
+    ("notorious_label", "nl", "str"),
     ("row_count", "rc", "num"),
     ("lv_ranges", "lr", "numArrArr"),
     ("normal_enemies", "ne", "objArr", MAP_ENEMY),

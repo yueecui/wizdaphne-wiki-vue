@@ -34,7 +34,19 @@
                             @click="open(pool.id)"
                         >
                             <td class="whitespace-nowrap">{{ pool.id }}</td>
-                            <td class="whitespace-nowrap">{{ pool.category || '常规编队' }}</td>
+                            <td class="whitespace-nowrap">
+                                <div class="flex flex-wrap items-center justify-center gap-1">
+                                    <span>{{ pool.category || '常规编队' }}</span>
+                                    <NTag
+                                        v-if="pool.notorious"
+                                        size="tiny"
+                                        type="error"
+                                        :bordered="false"
+                                    >
+                                        {{ pool.notorious_label || '恶名昭彰的魔物' }}
+                                    </NTag>
+                                </div>
+                            </td>
                             <td>{{ pool.row_count }}</td>
                             <td class="text-left">
                                 <div
@@ -120,6 +132,7 @@ const filtered = computed(() => {
     return store.enemyPools.filter((pool) => {
         if (!kw) return true;
         if (String(pool.id).includes(kw)) return true;
+        if (pool.notorious_label?.toLowerCase().includes(kw)) return true;
         return pool.floors.some((floor) => `${floor.map_name} ${floor.name}`.toLowerCase().includes(kw));
     });
 });
