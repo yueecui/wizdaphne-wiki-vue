@@ -5,7 +5,7 @@
                 v-model:value="keyword"
                 clearable
                 placeholder="搜索敌人名（中/日/英）、图鉴编号或 ID"
-                class="w-72!"
+                class="w-[19rem]!"
             />
             <NSelect
                 v-model:value="race"
@@ -191,10 +191,10 @@ import { computed, ref, watch } from 'vue';
 import { MwConfig } from '../../huiji/MwConfig';
 import CopyTemplateMenu from './CopyTemplateMenu.vue';
 import EnemyModal from './EnemyModal.vue';
-import { useDataV2Store } from './dataV2Store';
 import { usePersistentRef } from './dataV2Settings';
-import { templateBody, useCopyMenu } from './useCopyMenu';
+import { useDataV2Store } from './dataV2Store';
 import type { EnemyAiCondition, EnemyListItem, EnemyVariant } from './types';
+import { templateBody, useCopyMenu } from './useCopyMenu';
 
 defineOptions({ name: '敌人面板V2' });
 

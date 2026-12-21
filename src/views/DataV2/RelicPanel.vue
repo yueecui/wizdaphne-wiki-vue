@@ -62,8 +62,6 @@
                 <NButton size="small" type="error" @click="reset">重置</NButton>
                 <NCheckbox v-model:checked="showBrew" size="small">显示遗物酒名</NCheckbox>
                 <NCheckbox v-model:checked="showPower" size="small">显示遗物之力</NCheckbox>
-                <div class="flex-1"></div>
-                <NButton size="tiny" quaternary :loading="loading" @click="wiki.refresh()">重新加载</NButton>
             </div>
         </div>
 

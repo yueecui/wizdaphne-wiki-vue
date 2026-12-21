@@ -9,14 +9,16 @@
                                 <div class="text-2xl md:text-3xl text-light font-bold break-words">
                                     敌群 {{ poolId ?? '—' }}
                                 </div>
-                                <div class="text-sm text-gray-400">ID {{ poolId ?? '—' }}</div>
-                                <div v-if="pool" class="text-sm text-gray-400 mt-2">
-                                    <div class="flex flex-wrap items-center gap-2">
+                                <div class="flex flex-wrap items-center gap-2 text-sm text-gray-400">
+                                    <span>ID {{ poolId ?? '—' }}</span>
+                                    <template v-if="pool">
                                         <span>{{ pool.category || '常规编队' }}</span>
                                         <NTag v-if="hasNotorious" size="tiny" type="error" :bordered="false">
                                             {{ activeVariant?.notorious_label || pool.notorious_label || '恶名昭彰的魔物' }}
                                         </NTag>
-                                    </div>
+                                    </template>
+                                </div>
+                                <div v-if="pool" class="text-sm text-gray-400 mt-2">
                                     <template v-if="pool.floors.length">
                                         <template v-for="(floor, index) in pool.floors" :key="floor.id">
                                             <span v-if="index" class="mx-1 opacity-60">/</span>
