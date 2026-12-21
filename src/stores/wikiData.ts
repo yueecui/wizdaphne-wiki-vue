@@ -1541,12 +1541,12 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             // 道具与遗物同一个模块返回（`{items, relics}`）
             fetchModule('Item'),
             fetchModule('Shop'),
-            // 敌人：items = 敌人分类，顶层 enemy_pool = 敌群（线上同一个模块）
+            // 敌人：items = 敌人分类
             fetchModule('Enemy'),
             // 地图：map = 层，map_meta = 分类标签（fetchModule 归一到 maps）
             fetchModule('Map'),
-            // 敌群：线上随 Enemy 一起返回；DEV 仍读单独的 mock 快照
-            IS_DEV ? fetchModule('EnemyPool') : Promise.resolve(null),
+            // 敌群：已从 GetV2Enemy 拆出为独立模块，避免同一 Lua 上下文超内存
+            fetchModule('EnemyPool'),
             // 字典（效果种类名已搬到 Extra，这里只留兜底）
             fetchEnums(),
             // 人工表：模块还没上线时按空块处理，页面照旧能用
@@ -1569,8 +1569,8 @@ export const useWikiDataStore = defineStore('wiki-data', () => {
             mapFloors: mapPayload.items.map((row) => decodeDoc<RawMapFloor>(row as never, MAP_FIELDS)),
             // 兼容数组 / 对象映射两种分类快照形态
             mapCategories: asArrayOrMap<MapCategory>(mapPayload.maps),
-            // 线上敌群在 `enemy_pool`，DEV 从单独的 EnemyPool mock 读
-            enemyPools: asArray<unknown>(enemyPayload.enemyPool ?? poolPayload?.items)
+            // 敌群：优先读独立模块 GetV2EnemyPool，保留 enemyPayload.enemyPool 兜底兼容
+            enemyPools: asArray<unknown>(poolPayload?.items ?? enemyPayload.enemyPool)
                 .map((row) => decodeDoc<RawEnemyPool>(row as never, ENEMY_POOL_FIELDS)),
             // 线上可能把连续整数 key 的字典转成数组，统一还原成对象再落库
             enums: normalizeEnums(enumData.enums),

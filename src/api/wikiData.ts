@@ -3,8 +3,8 @@
  *
  * Data lives on the wiki (``Data:`` namespace) and is served by the Scribunto
  * modules ``Api/GetV2Character`` / ``Api/GetV2Skill`` / ``Api/GetV2Equipment`` /
- * ``Api/GetV2Item`` / ``Api/GetV2Shop`` / ``Api/GetV2Enemy`` / ``Api/GetV2Enum`` /
- * ``Api/GetV2Extra`` / ``Api/Version``.
+ * ``Api/GetV2Item`` / ``Api/GetV2Shop`` / ``Api/GetV2Enemy`` / ``Api/GetV2EnemyPool`` /
+ * ``Api/GetV2Map`` / ``Api/GetV2Enum`` / ``Api/GetV2Extra`` / ``Api/Version``.
  *
  * 线上接口**一次返回全量**（没有 ``page`` / ``limit`` / ``count``）。数据量小的类
  * 合并到了大一类的顶层，少开模块：
@@ -117,7 +117,7 @@ export interface ModulePayload<T = unknown> {
     jobs?: unknown;
     /** ``Api/GetV2Item`` 顶层：遗物列表（原 ``Api/GetV2Relic`` 的 items） */
     relics?: unknown;
-    /** ``Api/GetV2Enemy`` 顶层：敌群列表（线上与敌人同一个模块） */
+    /** 兼容旧版 ``Api/GetV2Enemy`` 顶层的敌群列表（现已拆到 ``Api/GetV2EnemyPool``） */
     enemyPool?: unknown;
     /**
      * @deprecated 已搬到 ``Api/GetV2Extra.relicExtra``（``[{ id, monster_id, c }]``），
