@@ -804,6 +804,43 @@ const POOL_VARIANT: FieldSpec[] = [
     { long: 'formations', short: 'f', kind: 'objArr', fields: MAP_FORMATION },
 ];
 
+/** 场景布怪 prefab 的 Transform（Unity 世界坐标） */
+const SPAWN_TRANSFORM: FieldSpec[] = [
+    { long: 'x', short: 'x', kind: 'num' },
+    { long: 'y', short: 'y', kind: 'num' },
+    { long: 'z', short: 'z', kind: 'num' },
+];
+
+/** 场景布怪 prefab 的 positionList 原始局部偏移 */
+const SPAWN_POSITION: FieldSpec[] = [
+    { long: 'x', short: 'x', kind: 'num' },
+    { long: 'y', short: 'y', kind: 'num' },
+];
+
+/** 由 GameObject Transform 换算得到的 27x27 地图格坐标（每敌群一个） */
+const GRID_POSITION: FieldSpec[] = [
+    { long: 'x', short: 'x', kind: 'num' },
+    { long: 'y', short: 'y', kind: 'num' },
+    { long: 'in_map', short: 'im', kind: 'bool' },
+];
+
+/** 场景布怪 prefab 刷怪点（来自 enemies_all.json） */
+const SCENE_SPAWN: FieldSpec[] = [
+    { long: 'floor_id', short: 'fi', kind: 'num' },
+    { long: 'floor_name', short: 'fn', kind: 'str' },
+    { long: 'map_name', short: 'mn', kind: 'str' },
+    { long: 'fixed_id', short: 'fd', kind: 'num' },
+    { long: 'game_object', short: 'go', kind: 'str' },
+    { long: 'probability', short: 'pr', kind: 'num' },
+    { long: 'transform', short: 'tf', kind: 'obj', fields: SPAWN_TRANSFORM },
+    { long: 'positions', short: 'ps', kind: 'objArr', fields: SPAWN_POSITION },
+    { long: 'grid_positions', short: 'gs', kind: 'objArr', fields: GRID_POSITION },
+    { long: 'monster_house_id', short: 'mh', kind: 'num' },
+    { long: 'gimmick_id', short: 'gi', kind: 'num' },
+    { long: 'is_notorious', short: 'nt', kind: 'bool' },
+    { long: 'is_arena', short: 'ar', kind: 'bool' },
+];
+
 /** 一条 = 一个敌群（敌群页；含能确定关联的层，NM 由专用调度表补齐层） */
 export const ENEMY_POOL_FIELDS: FieldSpec[] = [
     { long: 'id', short: 'i', kind: 'num' },
@@ -818,6 +855,7 @@ export const ENEMY_POOL_FIELDS: FieldSpec[] = [
     { long: 'notorious_enemies', short: 'sn', kind: 'objArr', fields: MAP_ENEMY },
     { long: 'floors', short: 'fl', kind: 'objArr', fields: POOL_FLOOR },
     { long: 'formations', short: 'f', kind: 'objArr', fields: MAP_FORMATION },
+    { long: 'scene_spawns', short: 'ss', kind: 'objArr', fields: SCENE_SPAWN },
 ];
 
 const ITEM_SHOP: FieldSpec[] = [

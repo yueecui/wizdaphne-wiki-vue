@@ -889,6 +889,43 @@ export interface RawPoolVariant {
     formations: RawMapFormation[];
 }
 
+/** 场景布怪 prefab 的 GameObject Transform（Unity 世界坐标） */
+export interface RawSpawnTransform {
+    x: number;
+    y: number;
+    z: number;
+}
+
+/** 场景布怪 prefab 刷怪点里的一个 positionList 点（局部偏移） */
+export interface RawSpawnPosition {
+    x: number;
+    y: number;
+}
+
+/** 由 GameObject Transform 换算得到的 27x27 地图格坐标 */
+export interface RawGridPosition {
+    x: number;
+    y: number;
+    in_map?: boolean;
+}
+
+/** 场景布怪 prefab 刷怪点 */
+export interface RawSceneSpawn {
+    floor_id?: number | null;
+    floor_name?: string;
+    map_name?: string;
+    fixed_id?: number;
+    game_object?: string;
+    probability?: number;
+    transform?: RawSpawnTransform;
+    positions?: RawSpawnPosition[];
+    grid_positions?: RawGridPosition[];
+    monster_house_id?: number;
+    gimmick_id?: number;
+    is_notorious?: boolean;
+    is_arena?: boolean;
+}
+
 /** ``Api/GetV2EnemyPool.items``：一条 = 一个敌群 */
 export interface RawEnemyPool {
     id: number;
@@ -907,6 +944,8 @@ export interface RawEnemyPool {
     /** 能确定关联上的层；挂不到层的敌群为空，不做推断 */
     floors: RawPoolFloor[];
     formations: RawMapFormation[];
+    /** 场景布怪 prefab 刷怪点（含 positionList） */
+    scene_spawns?: RawSceneSpawn[];
 }
 
 interface MetaRow {
@@ -923,10 +962,12 @@ const DB_NAME = 'wizdaphne-wiki-v2';
  * v14：技能数据新增 ``activate_timing``（发动时机）与 ``sub_effects[].id``。
  * v15：敌人变体新增 ``overrides``（布怪点专属参数覆盖，短键 ``ov``）。
  * v16：override 的稀疏数值字段改为保留缺省，避免缺失字段被解码成 0。
+ * v20：场景布怪新增 transform / grid_positions（27x27 地图格坐标）。
+ * v21：场景点位新增 floor_name / map_name（中文楼层与地图名）。
  * ``Data:Version.json`` 不由上传脚本维护，光上传数据不会触发重下，
  * 所以这里 bump 一版，让老缓存整体重建（含旧的杂物整理缓存）。
  */
-export const DB_SCHEMA_VERSION = 18;
+export const DB_SCHEMA_VERSION = 21;
 
 /**
  * 杂物整理结果（官网抓包 → JunkItem 全量几率组合）。

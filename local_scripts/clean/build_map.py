@@ -4,10 +4,14 @@
 
     <src>/floors.json                       { maps: [...], floors: [...] }  层为单位
     <src>/unclassified.json                 { pools: [...] }                挂不到层的编队池（敌群）
+    <UNPACK>/out/dungeon_spawn/enemies_all.json  场景布怪 prefab 的刷怪点与 positionList
     <MD>/EventMaster.json                   活动 / 常驻版本
     <MD>/DungeonNotoriousRepopEnemy.json    NM 编队 -> 刷新调度
     <MD>/DungeonNotoriousPosition.json      NM 调度 -> 刷新楼层
     <MD>/EnemyFormation.json                编队 -> condition_id
+
+``scene_spawns`` 同时收录 prefab 场景布怪点与 NM 调度刷新点：后者由
+``DungeonNotoriousRepopEnemy`` / ``DungeonNotoriousPosition`` 展开，一名敌群可有多点。
 
 只保留页面需要的字段，敌人一律只留 ``enemy_id``，名称 / 属性由前端查敌人模块。
 地图版本以 EventMaster 调度为主，未覆盖的 condition_id 作为条件版本保留；
@@ -81,6 +85,41 @@ def name_text(value) -> str:
         if value.get(key):
             return str(value[key])
     return ""
+
+
+def floor_label_index(floors_src: dict) -> dict[int, tuple[str, str]]:
+    """楼层 ID -> (楼层名, 地图名)，优先用现有 map_v3 中文名，旧数据兜底。
+
+    map_v3 会跳过少量楼层（如 502101 / 550501），这里从主数据补回；
+    2 与 100001 是特殊 prefab 前缀，主数据没有 zhs 名，给展示用兜底文案。
+    """
+    result: dict[int, tuple[str, str]] = {}
+    for floor in floors_src["floors"]:
+        result[int(floor["id"])] = (
+            str(floor.get("name") or ""),
+            str(floor.get("mapName") or ""),
+        )
+
+    md_floors = maybe_read_json(os.path.join(MD, "DungeonFloor.json"))
+    md_maps = maybe_read_json(os.path.join(MD, "DungeonSelect.json"))
+    map_names = {
+        int(row["id"]): name_text(row.get("name"))
+        for row in md_maps
+        if row.get("id") is not None
+    }
+    for row in md_floors:
+        floor_id = int(row["id"]) if row.get("id") is not None else 0
+        if not floor_id or floor_id in result:
+            continue
+        label = name_text(row.get("name"))
+        if not label:
+            continue
+        map_id = int(row.get("dungeon_id") or 0)
+        result[floor_id] = (label, map_names.get(map_id, ""))
+
+    result.setdefault(2, ("序章", "序章"))
+    result.setdefault(100001, ("开幕", "开幕"))
+    return result
 
 
 def norm_levels(lo: int, hi: int) -> tuple[int, int]:
@@ -387,6 +426,107 @@ def notorious_formation_floors() -> dict[int, set[int]]:
     return out
 
 
+def notorious_spawn_index() -> dict[int, list[dict]]:
+    """NM 敌群的刷新点位，按 formation_id 归并，复用 scene_spawns 结构。
+
+    ``DungeonNotoriousRepopEnemy`` 把编队接到 ``notorious_schedule_id``，
+    ``DungeonNotoriousPosition`` 给出该调度下所有候选楼层与坐标（x/z 为 0..78，
+    每 3 单位一格）。同 condition 的 NM 变体编队没有单独调度行，按条件继承。
+    一个调度可以对应多个候选点，所以这里是一对多点位，``probability`` 是权重。
+    """
+    repop_path = os.path.join(MD, "DungeonNotoriousRepopEnemy.json")
+    position_path = os.path.join(MD, "DungeonNotoriousPosition.json")
+    formation_path = os.path.join(MD, "EnemyFormation.json")
+    if not (os.path.isfile(repop_path) and os.path.isfile(position_path)):
+        return {}
+
+    positions_by_schedule: dict[int, list[dict]] = {}
+    for row in read_json(position_path):
+        schedule_id = row.get("notorious_schedule_id")
+        if not schedule_id:
+            continue
+        positions_by_schedule.setdefault(int(schedule_id), []).append(row)
+
+    formation_schedules: dict[int, set[int]] = {}
+    for row in read_json(repop_path):
+        formation_id = row.get("enemy_formation_id")
+        schedule_id = row.get("notorious_schedule_id")
+        if not formation_id or not schedule_id:
+            continue
+        formation_schedules.setdefault(int(formation_id), set()).add(int(schedule_id))
+
+    if os.path.isfile(formation_path):
+        conditions_by_formation: dict[int, set[int]] = {}
+        formation_ids_by_condition: dict[int, set[int]] = {}
+        for row in read_json(formation_path):
+            formation_id = row.get("formation_id")
+            condition_id = row.get("condition_id")
+            if not formation_id or not condition_id:
+                continue
+            conditions_by_formation.setdefault(int(formation_id), set()).add(int(condition_id))
+            formation_ids_by_condition.setdefault(int(condition_id), set()).add(int(formation_id))
+        for formation_id, conditions in conditions_by_formation.items():
+            if formation_id in formation_schedules:
+                continue
+            inherited: set[int] = set()
+            for condition_id in conditions:
+                for other_id in formation_ids_by_condition.get(condition_id, set()):
+                    inherited.update(formation_schedules.get(other_id, set()))
+            if inherited:
+                formation_schedules[formation_id] = inherited
+
+    floor_path = os.path.join(MD, "DungeonFloor.json")
+    floor_sizes: dict[int, tuple[int, int]] = {}
+    if os.path.isfile(floor_path):
+        for row in read_json(floor_path):
+            if row.get("id") is None:
+                continue
+            floor_sizes[int(row["id"])] = (int(row.get("x") or 27), int(row.get("y") or 27))
+
+    result: dict[int, list[dict]] = {}
+    for formation_id, schedule_ids in formation_schedules.items():
+        rows: list[dict] = []
+        seen: set[tuple[int | None, float, float]] = set()
+        for schedule_id in sorted(schedule_ids):
+            for position in positions_by_schedule.get(schedule_id, []):
+                raw = position.get("position") or {}
+                try:
+                    x = float(raw.get("x", 0))
+                    y = float(raw.get("y", 0))
+                    z = float(raw.get("z", 0))
+                except (TypeError, ValueError):
+                    continue
+                floor_id = int(position.get("floor_id") or 0) or None
+                key = (floor_id, x, z)
+                if key in seen:
+                    continue
+                seen.add(key)
+                width, height = floor_sizes.get(floor_id, (27, 27)) if floor_id else (27, 27)
+                grid_x = int(round(x / 3))
+                grid_y = int(round(z / 3))
+                rows.append({
+                    "floor_id": floor_id,
+                    "fixed_id": int(position.get("id") or 0),
+                    "game_object": f"NM调度 {schedule_id}",
+                    "probability": int(position.get("weight") or 0),
+                    "transform": {"x": x, "y": y, "z": z},
+                    "positions": [],
+                    "grid_positions": [{
+                        "x": grid_x,
+                        "y": grid_y,
+                        "in_map": 0 <= grid_x < width and 0 <= grid_y < height,
+                    }],
+                    "monster_house_id": 0,
+                    "gimmick_id": 0,
+                    "is_notorious": True,
+                    "is_arena": False,
+                })
+        if rows:
+            rows.sort(key=lambda item: (item["floor_id"] or 0, item["fixed_id"], item["game_object"]))
+            result[formation_id] = rows
+    return result
+
+
 def enemy_ref(row: dict) -> dict:
     level = row.get("level") or [0, 0]
     lo = level[0] if len(level) > 0 else 0
@@ -575,6 +715,7 @@ def pool_doc(formation_id: int, group: dict, category: str, ctx: dict) -> dict:
         "variants": variants,
         **summary,
         "floors": sorted(group["floors"].values(), key=lambda item: item["id"]),
+        "scene_spawns": ctx.get("scene_spawns", {}).get(formation_id, []),
     }
 
 
@@ -666,6 +807,73 @@ def build_pools(floors_src: dict, pools_src: dict, ctx: dict) -> list[dict]:
     ]
 
 
+def prefab_spawn_index() -> dict[int, list[dict]]:
+    """场景布怪 prefab 的刷怪点，按 master_id（= formation_id）归并。
+
+    来源 ``out/dungeon_spawn/enemies_all.json`` 由解包侧 ``probe_prefab_enemy.py``
+    从 MonoBehaviour 的 Transform / ``positionList`` 提取。这里只保留站点展示需要的
+    字段，不改动解包产物；文件不存在时返回空表，老数据也能继续构建。
+
+    ``positions`` 是原始编队/巡逻偏移，``grid_positions`` 才是刷怪点的 27x27 地图格坐标，
+    由 GameObject Transform 换算得到，不叠加 ``positions``。
+    """
+    path = os.path.join(UNPACK, "out", "dungeon_spawn", "enemies_all.json")
+    if not os.path.isfile(path):
+        return {}
+    data = read_json(path)
+
+    def number_list(source, fields: tuple[str, ...]) -> dict | None:
+        if not isinstance(source, dict):
+            return None
+        result = {}
+        for key in fields:
+            try:
+                result[key] = float(source.get(key, 0))
+            except (TypeError, ValueError):
+                return None
+        return result
+
+    result: dict[int, list[dict]] = {}
+    for bucket in (data if isinstance(data, dict) else {}).values():
+        for spawn in bucket.get("spawn_points") or []:
+            try:
+                master_id = int(spawn.get("master_id") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not master_id:
+                continue
+            positions = []
+            for point in spawn.get("positions") or []:
+                value = number_list(point, ("x", "y"))
+                if value is not None:
+                    positions.append(value)
+            grid_positions = []
+            for point in spawn.get("grid_positions") or []:
+                value = number_list(point, ("x", "y"))
+                if value is None:
+                    continue
+                value["x"] = int(value["x"])
+                value["y"] = int(value["y"])
+                value["in_map"] = bool(point.get("in_map"))
+                grid_positions.append(value)
+            result.setdefault(master_id, []).append({
+                "floor_id": int(spawn.get("floor_id") or 0) or None,
+                "fixed_id": int(spawn.get("fixed_id") or 0),
+                "game_object": str(spawn.get("game_object") or ""),
+                "probability": int(spawn.get("probability") or 0),
+                "transform": number_list(spawn.get("transform"), ("x", "y", "z")),
+                "positions": positions,
+                "grid_positions": grid_positions,
+                "monster_house_id": int(spawn.get("monster_house_id") or 0),
+                "gimmick_id": int(spawn.get("gimmick_id") or 0),
+                "is_notorious": bool(spawn.get("is_notorious")),
+                "is_arena": bool(spawn.get("is_arena")),
+            })
+    for rows in result.values():
+        rows.sort(key=lambda item: (item["floor_id"] or 0, item["fixed_id"], item["game_object"]))
+    return result
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--src", default=DEFAULT_SRC)
@@ -675,6 +883,17 @@ def main(argv: list[str]) -> int:
     floors_src = read_json(os.path.join(args.src, "floors.json"))
     pools_src = read_json(os.path.join(args.src, "unclassified.json"))
     ctx = build_version_context(floors_src, pools_src)
+    scene_spawns = prefab_spawn_index()
+    for formation_id, rows in notorious_spawn_index().items():
+        scene_spawns.setdefault(formation_id, []).extend(rows)
+    floor_labels = floor_label_index(floors_src)
+    for rows in scene_spawns.values():
+        rows.sort(key=lambda item: (item["floor_id"] or 0, item["fixed_id"], item["game_object"]))
+        for row in rows:
+            floor_name, map_name = floor_labels.get(row.get("floor_id"), ("", ""))
+            row["floor_name"] = floor_name
+            row["map_name"] = map_name
+    ctx["scene_spawns"] = scene_spawns
     label_source = write_map_version_label_source(ctx)
 
     maps = []

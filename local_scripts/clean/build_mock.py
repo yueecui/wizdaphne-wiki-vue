@@ -883,6 +883,41 @@ POOL_VARIANT = [
     ("formations", "f", "objArr", MAP_FORMATION),
 ]
 
+SPAWN_TRANSFORM = [
+    ("x", "x", "num"),
+    ("y", "y", "num"),
+    ("z", "z", "num"),
+]
+
+SPAWN_POSITION = [
+    ("x", "x", "num"),
+    ("y", "y", "num"),
+]
+
+#: 刷怪点 Transform 换算得到的 27x27 地图格坐标（每敌群一个）
+GRID_POSITION = [
+    ("x", "x", "num"),
+    ("y", "y", "num"),
+    ("in_map", "im", "bool"),
+]
+
+#: 场景布怪 prefab 刷怪点（来自 enemies_all.json 的 Transform / positionList）
+SCENE_SPAWN = [
+    ("floor_id", "fi", "num"),
+    ("floor_name", "fn", "str"),
+    ("map_name", "mn", "str"),
+    ("fixed_id", "fd", "num"),
+    ("game_object", "go", "str"),
+    ("probability", "pr", "num"),
+    ("transform", "tf", "obj", SPAWN_TRANSFORM),
+    ("positions", "ps", "objArr", SPAWN_POSITION),
+    ("grid_positions", "gs", "objArr", GRID_POSITION),
+    ("monster_house_id", "mh", "num"),
+    ("gimmick_id", "gi", "num"),
+    ("is_notorious", "nt", "bool"),
+    ("is_arena", "ar", "bool"),
+]
+
 ENEMY_POOL = [
     ("id", "i", "num"),
     ("category", "ct", "str"),
@@ -896,6 +931,7 @@ ENEMY_POOL = [
     ("notorious_enemies", "sn", "objArr", MAP_ENEMY),
     ("floors", "fl", "objArr", POOL_FLOOR),
     ("formations", "f", "objArr", MAP_FORMATION),
+    ("scene_spawns", "ss", "objArr", SCENE_SPAWN),
 ]
 
 #: list + detail fields merged (``id`` / ``grade`` are already in the list part;

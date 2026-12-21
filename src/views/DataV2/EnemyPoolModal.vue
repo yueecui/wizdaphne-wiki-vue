@@ -44,6 +44,14 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-3 shrink-0">
+                                <NButton
+                                    v-if="canEdit"
+                                    size="tiny"
+                                    quaternary
+                                    @click="showRaw = !showRaw"
+                                >
+                                    {{ showRaw ? '隐藏 JSON' : '原始 JSON' }}
+                                </NButton>
                                 <NButton size="tiny" quaternary @click="close">关闭</NButton>
                             </div>
                         </div>
@@ -146,7 +154,51 @@
                                         <MapFormationTable :formations="formations" />
                                     </div>
                                 </NTabPane>
+
+                                <NTabPane name="spawns" :tab="`场景点位（${sceneSpawns.length}）`">
+                                    <div v-if="sceneSpawns.length" class="flex flex-col gap-2">
+                                        <table class="wikitable w-full m-0! text-center">
+                                            <thead>
+                                                <tr>
+                                                    <th>楼层</th>
+                                                    <th>固定ID</th>
+                                                    <th>对象</th>
+                                                    <th>概率</th>
+                                                    <th>27×27 格坐标</th>
+                                                    <th>标记</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr v-for="(spawn, index) in sceneSpawns" :key="index">
+                                                    <td class="text-left whitespace-nowrap" :title="`楼层ID ${spawn.floor_id ?? '—'}`">
+                                                        {{ floorLabel(spawn) }}
+                                                    </td>
+                                                    <td class="whitespace-nowrap">{{ spawn.fixed_id || '—' }}</td>
+                                                    <td class="text-left">{{ spawn.game_object || '—' }}</td>
+                                                    <td class="whitespace-nowrap">{{ spawn.probability ?? '—' }}</td>
+                                                    <td class="text-left whitespace-nowrap">{{ gridPositionsText(spawn) }}</td>
+                                                    <td class="whitespace-nowrap">
+                                                        <template v-if="spawn.is_notorious || spawn.is_arena">
+                                                            <NTag v-if="spawn.is_notorious" size="tiny" type="error" :bordered="false">NM</NTag>
+                                                            <NTag v-if="spawn.is_arena" size="tiny" type="warning" :bordered="false">竞技场</NTag>
+                                                        </template>
+                                                        <span v-else class="opacity-40">—</span>
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                        <div class="text-xs opacity-60">
+                                            27×27 格坐标 = (坐标 + 原点偏移) / 3；带 * 表示超出该层地图范围。NM 行来自刷新调度，概率为权重。
+                                        </div>
+                                    </div>
+                                    <NEmpty v-else description="无场景布怪点位" />
+                                </NTabPane>
                             </NTabs>
+
+                            <pre
+                                v-if="showRaw"
+                                class="shrink-0 mt-4 text-xs p-2 rounded bg-black/20 whitespace-pre-wrap break-all"
+                            >{{ raw }}</pre>
                         </div>
                     </div>
                 </div>
@@ -162,8 +214,10 @@
 <script setup lang="ts">
 import { NButton, NEmpty, NModal, NSelect, NTabPane, NTabs, NTag } from 'naive-ui';
 import { computed, ref, watch } from 'vue';
+import { MwConfig } from '../../huiji/MwConfig';
 import ThemeConfigProvider from '../../layout/ThemeConfigProvider.vue';
-import type { RawMapEnemyRef, RawMapFormation } from '../../stores/wikiData';
+import { useWikiDataStore } from '../../stores/wikiData';
+import type { RawMapEnemyRef, RawMapFormation, RawSceneSpawn } from '../../stores/wikiData';
 import EnemyModal from './EnemyModal.vue';
 import MapFloorModal from './MapFloorModal.vue';
 import MapFormationTable from './MapFormationTable.vue';
@@ -177,6 +231,17 @@ const props = defineProps<{ show: boolean; poolId: number | null; versionId?: st
 const emit = defineEmits<{ 'update:show': [value: boolean] }>();
 
 const store = useDataV2Store();
+const wiki = useWikiDataStore();
+const canEdit = MwConfig.getInstance().canEdit;
+
+const showRaw = ref(false);
+/** 原始文档（IndexedDB 里存的那份，长键，含 members[].pos_x/pos_y） */
+const raw = computed(() => {
+    const id = props.poolId;
+    if (id == null) return '';
+    const doc = wiki.enemyPools.find((row) => row.id === id);
+    return doc ? JSON.stringify(doc, null, 1) : '';
+});
 
 /** 弹窗内版本独立：打开时取一次页面筛选值，之后切换不回写页面 */
 const localVersionId = ref<string | null>(props.versionId ?? null);
@@ -189,6 +254,16 @@ watch(
 );
 
 const pool = computed(() => (props.poolId == null ? null : (store.enemyPoolById.get(props.poolId) ?? null)));
+const sceneSpawns = computed(() => pool.value?.scene_spawns ?? []);
+const floorLabel = (spawn: RawSceneSpawn) => {
+    const parts = [spawn.map_name, spawn.floor_name].filter(Boolean);
+    return parts.length ? [...new Set(parts)].join(' / ') : String(spawn.floor_id ?? '—');
+};
+const gridPositionsText = (spawn: RawSceneSpawn) =>
+    (spawn.grid_positions ?? [])
+        .map((point) => `(${point.x}, ${point.y})${point.in_map === false ? '*' : ''}`)
+        .join(' / ') || '—';
+
 const activeVariant = computed(() =>
     localVersionId.value
         ? (pool.value?.variants ?? []).find((item) => item.version_id === localVersionId.value) ?? null
