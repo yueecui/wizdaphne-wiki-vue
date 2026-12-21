@@ -254,6 +254,7 @@ watch(
 );
 
 const pool = computed(() => (props.poolId == null ? null : (store.enemyPoolById.get(props.poolId) ?? null)));
+const selectedVersionIds = computed(() => store.versionIdsForSelection(localVersionId.value));
 const sceneSpawns = computed(() => pool.value?.scene_spawns ?? []);
 const floorLabel = (spawn: RawSceneSpawn) => {
     const parts = [spawn.map_name, spawn.floor_name].filter(Boolean);
@@ -266,7 +267,7 @@ const gridPositionsText = (spawn: RawSceneSpawn) =>
 
 const activeVariant = computed(() =>
     localVersionId.value
-        ? (pool.value?.variants ?? []).find((item) => item.version_id === localVersionId.value) ?? null
+        ? (pool.value?.variants ?? []).find((item) => selectedVersionIds.value.includes(item.version_id)) ?? null
         : null,
 );
 
@@ -279,10 +280,11 @@ const poolMapIds = computed(() => {
     return [...ids];
 });
 
-const rowsOfVersion = (versionId: string | null) => {
-    if (!versionId) return pool.value?.formations ?? [];
+const rowsOfVersion = (selection: string | null) => {
+    const ids = store.versionIdsForSelection(selection);
+    if (!ids.length) return pool.value?.formations ?? [];
     return (pool.value?.formations ?? []).filter((row) =>
-        poolMapIds.value.some((mapId) => store.matchesMapVersion(mapId, versionId, row)),
+        ids.some((id) => poolMapIds.value.some((mapId) => store.matchesMapVersion(mapId, id, row))),
     );
 };
 
@@ -291,10 +293,12 @@ const versionOptions = computed(() => {
     const poolRow = pool.value;
     if (!poolRow) return [];
     const ids = new Set(store.poolVersionIds(poolRow));
-    if (localVersionId.value && store.poolVersionHasData(poolRow, localVersionId.value)) {
-        ids.add(localVersionId.value);
+    if (localVersionId.value) {
+        for (const id of selectedVersionIds.value) {
+            if (store.poolVersionHasData(poolRow, id)) ids.add(id);
+        }
     }
-    return [...ids].map((id) => ({ value: id, label: store.mapVersionLabelOf(poolMapIds.value[0] ?? null, id) }));
+    return store.versionOptions.filter((option) => option.ids.some((id) => ids.has(id)));
 });
 
 /** 版本选择同时认 version_id 与版本上标注的 condition_ids */

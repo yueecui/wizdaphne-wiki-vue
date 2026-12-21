@@ -192,9 +192,10 @@ watch(
 );
 
 const floor = computed(() => (props.floorId == null ? null : (store.mapFloorById.get(props.floorId) ?? null)));
+const selectedVersionIds = computed(() => store.versionIdsForSelection(localVersionId.value));
 const activeVariant = computed(() =>
     localVersionId.value
-        ? (floor.value?.variants ?? []).find((item) => item.version_id === localVersionId.value) ?? null
+        ? (floor.value?.variants ?? []).find((item) => selectedVersionIds.value.includes(item.version_id)) ?? null
         : null,
 );
 const versionOptions = computed(() => {
@@ -203,10 +204,12 @@ const versionOptions = computed(() => {
     const ids = new Set(
         store.floorVersionIds(floorRow.id).filter((id) => store.floorVersionHasPool(floorRow.id, id)),
     );
-    if (localVersionId.value && store.floorVersionHasPool(floorRow.id, localVersionId.value)) {
-        ids.add(localVersionId.value);
+    if (localVersionId.value) {
+        for (const id of selectedVersionIds.value) {
+            if (store.floorVersionHasPool(floorRow.id, id)) ids.add(id);
+        }
     }
-    return [...ids].map((id) => ({ value: id, label: store.mapVersionLabelOf(floorRow.map_id, id) }));
+    return store.versionOptions.filter((option) => option.ids.some((id) => ids.has(id)));
 });
 
 /** 卡片页签：敌人 / 敌群（样式对齐敌群 modal） */
@@ -229,7 +232,11 @@ const formationGroups = computed(() => {
     const groups = new Map<number, RawMapFormation[]>();
     const categories = new Map<number, string>();
     const push = (row: RawMapFormation, category: string) => {
-        if (!store.matchesMapVersion(floor.value?.map_id, localVersionId.value, row)) return;
+        if (
+            !selectedVersionIds.value.some((id) =>
+                store.matchesMapVersion(floor.value?.map_id, id, row),
+            )
+        ) return;
         const list = groups.get(row.formation_id) ?? [];
         list.push(row);
         groups.set(row.formation_id, list);

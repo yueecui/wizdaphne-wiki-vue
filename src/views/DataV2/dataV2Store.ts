@@ -852,13 +852,23 @@ export const useDataV2Store = defineStore('data-v2', () => {
         return null;
     };
 
-    /** 版本标注优先取人工表，查不到再退回解包数据推导出的名字 */
-    const mapVersionLabelOf = (mapId: number | null | undefined, versionId: string | null | undefined) => {
+    /** 版本标注：人工表 > 地图版本 label > cond_ 兜底文案 > 原始 id */
+    const versionLabelOf = (
+        versionId: string | null | undefined,
+        mapId: number | null | undefined = null,
+    ) => {
         if (!versionId) return '';
         const mapped = mapVersionLabels.value[versionId];
         if (mapped) return mapped;
-        return mapVersionOf(mapId, versionId)?.label ?? versionId;
+        const version = mapVersionOf(mapId, versionId);
+        if (version?.label) return version.label;
+        const cond = /^cond_(\d+)$/.exec(versionId);
+        return cond ? `条件 ${cond[1]}` : versionId;
     };
+
+    /** 版本标注优先取人工表，查不到再退回解包数据推导出的名字 */
+    const mapVersionLabelOf = (mapId: number | null | undefined, versionId: string | null | undefined) =>
+        versionLabelOf(versionId, mapId);
 
     /** 版本选择是否命中某条编队：同时认 version_id 与版本上标注的 condition_ids */
     const matchesMapVersion = (
@@ -899,6 +909,88 @@ export const useDataV2Store = defineStore('data-v2', () => {
 
     const poolVersionIds = (pool: RawEnemyPool) =>
         [...(poolVersionIdsById.value.get(pool.id) ?? computePoolVersionIds(pool))];
+
+    /** 全站出现过的版本 ID：地图版本 + 楼层 + 敌群（含未挂地图的条件版本） */
+    const allVersionIds = computed(() => {
+        const ids = new Set<string>();
+        const add = (id: string | null | undefined) => {
+            if (id) ids.add(id);
+        };
+        for (const category of mapCategories.value) {
+            for (const version of category.versions ?? []) add(version.id);
+        }
+        for (const floor of mapFloors.value) {
+            for (const id of floor.version_ids ?? []) add(id);
+            for (const variant of floor.variants ?? []) add(variant.version_id);
+            for (const row of floor.formations ?? []) {
+                add(row.version_id);
+                if (row.condition_id) add(`cond_${row.condition_id}`);
+            }
+        }
+        for (const pool of enemyPools.value) {
+            for (const id of pool.version_ids ?? []) add(id);
+            for (const variant of pool.variants ?? []) add(variant.version_id);
+            for (const row of pool.formations ?? []) {
+                add(row.version_id);
+                if (row.condition_id) add(`cond_${row.condition_id}`);
+            }
+        }
+        return [...ids];
+    });
+
+    /** 版本筛选框统一选项：同文案合并，default 置顶，其余按 ID 长度/顺序排 */
+    const versionOptions = computed(() => {
+        const groups = new Map<string, { label: string; ids: string[]; manual: boolean }>();
+        for (const id of allVersionIds.value) {
+            if (id === 'default') {
+                groups.set('default', { label: versionLabelOf(id), ids: ['default'], manual: true });
+                continue;
+            }
+            const label = versionLabelOf(id);
+            const manual = Boolean(label) && !label.startsWith('条件');
+            const key = label || id;
+            const group = groups.get(key);
+            if (group) {
+                group.ids.push(id);
+                group.manual = group.manual || manual;
+            } else {
+                groups.set(key, { label, ids: [id], manual });
+            }
+        }
+        const options = [...groups.entries()].map(([key, group]) => {
+            const ids = [...new Set(group.ids)].sort((a, b) =>
+                a.length - b.length || (a < b ? -1 : a > b ? 1 : 0),
+            );
+            return {
+                value: ids.length === 1 ? ids[0] : `group:${ids.join('|')}`,
+                label: group.label || key,
+                ids,
+                manual: group.manual,
+            };
+        });
+        return options.sort((a, b) => {
+            if (a.value === 'default') return -1;
+            if (b.value === 'default') return 1;
+            if (a.manual !== b.manual) return a.manual ? -1 : 1;
+            const left = a.ids[0] ?? '';
+            const right = b.ids[0] ?? '';
+            return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0);
+        });
+    });
+
+    /** 兼容旧持久化的单个 ID，也接受合并后的分组 value */
+    const versionOptionForSelection = (selection: string | null | undefined) => {
+        if (!selection) return null;
+        return versionOptions.value.find(
+            (option) => option.value === selection || option.ids.includes(selection),
+        ) ?? null;
+    };
+
+    /** 当前选中项实际代表的全部版本 ID */
+    const versionIdsForSelection = (selection: string | null | undefined) => {
+        if (!selection) return [];
+        return versionOptionForSelection(selection)?.ids ?? [selection];
+    };
 
     /** 地图 / 楼层 -> 有敌群数据的版本集合，预先按关联层聚合 */
     const poolVersionIdsByMap = computed(() => {
@@ -1185,7 +1277,12 @@ export const useDataV2Store = defineStore('data-v2', () => {
         /** 地图版本 ID -> 人工标注文案 */
         mapVersionLabels,
         mapVersionOf,
+        versionLabelOf,
         mapVersionLabelOf,
+        allVersionIds,
+        versionOptions,
+        versionOptionForSelection,
+        versionIdsForSelection,
         matchesMapVersion,
         poolVersionIds,
         poolVersionHasData,

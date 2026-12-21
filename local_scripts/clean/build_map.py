@@ -54,12 +54,49 @@ def write_json(path: str, data) -> None:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
 
 
-def write_map_version_label_source(ctx: dict) -> str:
-    """写本地追补源：线上 ``Data:MapVersionLabel.tabx`` 已有文案保留，只补新版本 ID。"""
+def write_map_version_label_source(ctx: dict, floors_src: dict, pools_src: dict) -> str:
+    """写本地追补源：线上 ``Data:MapVersionLabel.tabx`` 已有文案保留，只补新版本 ID。
+
+    除了 ``map.versions``，楼层 / 敌群编队里出现的 condition_id 也要补进来：
+    这些条件版本可能没有关联地图， UPDATE 3 仍应把它们写进标注表。
+    """
     labels: dict[str, str] = {}
     for versions in ctx["versions_by_map"].values():
         for version in versions:
             labels.setdefault(version["id"], version["label"])
+
+    def add_version_id(version_id, label: str | None = None) -> None:
+        if not version_id:
+            return
+        version_id = str(version_id)
+        if version_id in labels:
+            return
+        labels[version_id] = label or ctx.get("labels", {}).get(version_id, version_id)
+
+    def add_condition(condition_id) -> None:
+        if not condition_id:
+            return
+        try:
+            numeric = int(condition_id)
+        except (TypeError, ValueError):
+            return
+        if not numeric:
+            return
+        add_version_id(f"cond_{numeric}", f"条件 {numeric}")
+
+    for floor in floors_src.get("floors") or []:
+        for version_id in floor.get("version_ids") or []:
+            add_version_id(version_id)
+        for variant in floor.get("variants") or []:
+            add_version_id(variant.get("version_id"))
+        for row in floor.get("formations") or []:
+            add_version_id(row.get("version_id"))
+            add_condition(row.get("conditionId") or row.get("condition_id"))
+    for pool in pools_src.get("pools") or []:
+        for row in pool.get("rows") or []:
+            add_version_id(row.get("version_id"))
+            add_condition(row.get("conditionId") or row.get("condition_id"))
+
     path = os.path.join(WIKI_TABX_DIR, "Data_MapVersionLabelLocal.tabx.json")
     write_json(path, {
         "description": {
@@ -894,7 +931,7 @@ def main(argv: list[str]) -> int:
             row["floor_name"] = floor_name
             row["map_name"] = map_name
     ctx["scene_spawns"] = scene_spawns
-    label_source = write_map_version_label_source(ctx)
+    label_source = write_map_version_label_source(ctx, floors_src, pools_src)
 
     maps = []
     for item in floors_src["maps"]:

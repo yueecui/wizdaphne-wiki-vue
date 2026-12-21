@@ -53,7 +53,7 @@
                                         :key="id"
                                         size="tiny"
                                         :bordered="false"
-                                        :type="versionId === id ? 'success' : 'default'"
+                                        :type="selectedVersionIds.includes(id) ? 'success' : 'default'"
                                     >
                                         {{ versionLabel(floor, id) }}
                                     </NTag>
@@ -123,15 +123,8 @@ const mapOptions = computed(() =>
     })),
 );
 
-const versionOptions = computed(() => {
-    const category = store.mapCategories.find((item) => item.id === mapId.value);
-    return (category?.versions ?? [])
-        .filter((item) => store.mapVersionHasPool(mapId.value, item.id))
-        .map((item) => ({
-            value: item.id,
-            label: store.mapVersionLabelOf(mapId.value, item.id),
-        }));
-});
+const versionOptions = computed(() => store.versionOptions);
+const selectedVersionIds = computed(() => store.versionIdsForSelection(versionId.value));
 
 const versionIds = (floor: RawMapFloor) =>
     store.floorVersionIds(floor.id).filter((id) => store.floorVersionHasPool(floor.id, id));
@@ -143,7 +136,10 @@ const filtered = computed(() => {
     return store.mapFloors.filter((floor) => {
         if (enemyOnly.value && floor.normal_enemies.length + floor.notorious_enemies.length === 0) return false;
         if (mapId.value != null && floor.map_id !== mapId.value) return false;
-        if (versionId.value != null && !versionIds(floor).includes(versionId.value)) return false;
+        if (
+            versionId.value != null &&
+            !versionIds(floor).some((id) => selectedVersionIds.value.includes(id))
+        ) return false;
         if (!kw) return true;
         if (asId) return String(floor.id).includes(kw);
         return [floor.name, floor.map_name].filter(Boolean).some((value) => String(value).toLowerCase().includes(kw));
@@ -162,8 +158,8 @@ watch(filtered, () => {
 watch(mapId, () => {
     versionId.value = null;
 });
-watch(versionOptions, (options) => {
-    if (versionId.value && !options.some((option) => option.value === versionId.value)) versionId.value = null;
+watch(versionOptions, () => {
+    if (versionId.value && !store.versionOptionForSelection(versionId.value)) versionId.value = null;
 });
 
 const resetFilter = () => {

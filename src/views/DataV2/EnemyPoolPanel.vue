@@ -140,21 +140,18 @@ const availableVersionIds = computed(
     () => new Set(store.enemyPools.flatMap((pool) => store.poolVersionIds(pool))),
 );
 
-const versionOptions = computed(() => {
-    const seen = new Map<string, string>();
-    for (const category of store.mapCategories) {
-        for (const version of category.versions ?? []) {
-            if (!availableVersionIds.value.has(version.id)) continue;
-            seen.set(version.id, store.mapVersionLabelOf(category.id, version.id));
-        }
-    }
-    return [...seen.entries()].map(([value, label]) => ({ value, label }));
-});
+const versionOptions = computed(() =>
+    store.versionOptions.filter((item) => item.ids.some((id) => availableVersionIds.value.has(id))),
+);
+const selectedVersionIds = computed(() => store.versionIdsForSelection(versionId.value));
 
 const filtered = computed(() => {
     const kw = keyword.value.trim().toLowerCase();
     return store.enemyPools.filter((pool) => {
-        if (versionId.value != null && !store.poolVersionIds(pool).includes(versionId.value)) return false;
+        if (
+            versionId.value != null &&
+            !store.poolVersionIds(pool).some((id) => selectedVersionIds.value.includes(id))
+        ) return false;
         if (!kw) return true;
         if (String(pool.id).includes(kw)) return true;
         if (pool.notorious_label?.toLowerCase().includes(kw)) return true;
@@ -171,8 +168,8 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / P
 watch(filtered, () => {
     page.value = 1;
 });
-watch(versionOptions, (options) => {
-    if (versionId.value && !options.some((option) => option.value === versionId.value)) versionId.value = null;
+watch(versionOptions, () => {
+    if (versionId.value && !store.versionOptionForSelection(versionId.value)) versionId.value = null;
 });
 
 /** 只显示能确定的层；同一地图的多个层合并，避免长串重复地图名 */
@@ -191,13 +188,17 @@ const floorText = (pool: RawEnemyPool) => {
 
 /** 敌人预览：优先取当前版本明细，旧缓存 / 条件版本没有 variants 时按 formation 现算 */
 const activeVariant = (pool: RawEnemyPool) =>
-    versionId.value ? (pool.variants ?? []).find((item) => item.version_id === versionId.value) ?? null : null;
+    versionId.value
+        ? (pool.variants ?? []).find((item) => selectedVersionIds.value.includes(item.version_id)) ?? null
+        : null;
 
 const matchesRowVersion = (pool: RawEnemyPool, row: RawEnemyPool['formations'][number]) => {
-    const version = versionId.value;
-    if (!version) return true;
+    const ids = selectedVersionIds.value;
+    if (!ids.length) return true;
     return pool.floors.some((floor) =>
-        store.matchesMapVersion(store.mapFloorById.get(floor.id)?.map_id ?? null, version, row),
+        ids.some((id) =>
+            store.matchesMapVersion(store.mapFloorById.get(floor.id)?.map_id ?? null, id, row),
+        ),
     );
 };
 
