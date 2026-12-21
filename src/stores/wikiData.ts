@@ -964,10 +964,11 @@ const DB_NAME = 'wizdaphne-wiki-v2';
  * v16：override 的稀疏数值字段改为保留缺省，避免缺失字段被解码成 0。
  * v20：场景布怪新增 transform / grid_positions（27x27 地图格坐标）。
  * v21：场景点位新增 floor_name / map_name（中文楼层与地图名）。
+ * v22：技能扩展参数修正，小数值不再误展开成子效果。
  * ``Data:Version.json`` 不由上传脚本维护，光上传数据不会触发重下，
  * 所以这里 bump 一版，让老缓存整体重建（含旧的杂物整理缓存）。
  */
-export const DB_SCHEMA_VERSION = 21;
+export const DB_SCHEMA_VERSION = 22;
 
 /**
  * 杂物整理结果（官网抓包 → JunkItem 全量几率组合）。

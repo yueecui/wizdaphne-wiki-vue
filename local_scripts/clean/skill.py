@@ -53,6 +53,11 @@ KIND_NAMES = {
 #: 中文由 Wiki 上的 ``Data:EffectKind.json``（``Api/GetV2Enum`` 的 ``kinds``）在前端覆盖。
 #: 参数名一律按位置写成「参数1 / 参数2 …」，不做任何推断。
 
+#: ``SkillSubEffectExtensionParam.params`` 的小数值一律视为配置系数，不按效果种类展开：
+#: 它们会误命中 ``SkillSubEffect`` 里同号的模板行（例：围猎之楔 3050 的 [50,120,30]
+#: 被误读成「会心伤害提升」「防御」，明镜止水 1180 的 [3020,3030,...] 被误读成异常状态）。
+#: 只有 7 位以上的值才可能是真实子效果行 id。
+
 TEST_NAME = re.compile(r"テスト|テスト|test|Test|空データ")
 
 #: 敌人 / 武器的普通攻击在官方表里没有真名，只有 ``通常攻撃_近_前列抽選_1回攻撃`` 这类占位名，
@@ -617,8 +622,22 @@ def main(argv: list[str]) -> int:
                 ext = ext_params.get(sid)
                 if ext:
                     item_sub["extension_params"] = ext
-                    ext_effects = [sub_brief(x) for x in ext]
+                    # 7 位以上才可能是真 sub effect 行 id；小数值仅是配置系数，
+                    # 不能拿去查同号的模板行（围猎之楔的「防御」就是这么来的）。
+                    ext_effects = [sub_brief(x) for x in ext if x and x >= 1000000]
                     ext_effects = [x for x in ext_effects if x]
+                    numeric = [x for x in ext if not (x and x >= 1000000)]
+                    if numeric:
+                        ext_effects.append({
+                            "id": sid,
+                            "kind": None,
+                            "kind_name": "扩展参数",
+                            "params": numeric,
+                            "strength": None,
+                            "turn": None,
+                            "target": None,
+                            "target_text": None,
+                        })
                     if ext_effects:
                         item_sub["extension_effects"] = ext_effects
                 # 子效果的展开版（保留 id 版给需要对照原始数据的地方）
